@@ -57,7 +57,7 @@ internal static class PartitionKeySplitVisitor
             return null;
         }
 
-        List<Expression<Func<T, bool>>> result = new(groups.Count);
+        List<Expression<Func<T, bool>>> result = [with(groups.Count)];
 
         foreach (List<Expression> group in groups.Values)
         {
@@ -110,7 +110,7 @@ internal static class PartitionKeySplitVisitor
             }
 
             // Collect remaining AND terms (everything except the OR term at index i)
-            List<Expression> sharedTerms = new(andTerms.Count - 1);
+            List<Expression> sharedTerms = [with(andTerms.Count - 1)];
             for (int j = 0; j < andTerms.Count; j++)
             {
                 if (j != i)
@@ -130,7 +130,7 @@ internal static class PartitionKeySplitVisitor
             }
 
             // Build one filter per partition key group, combining group disjuncts with shared AND terms
-            List<Expression<Func<T, bool>>> result = new(groups.Count);
+            List<Expression<Func<T, bool>>> result = [with(groups.Count)];
 
             foreach (List<Expression> group in groups.Values)
             {
@@ -172,7 +172,7 @@ internal static class PartitionKeySplitVisitor
         }
 
         // Strip PK equality from each disjunct, collect remainders
-        List<Expression> remainders = new(group.Count);
+        List<Expression> remainders = [with(group.Count)];
         foreach (Expression disjunct in group)
         {
             Expression? remainder = StripPartitionKeyEquality(disjunct);

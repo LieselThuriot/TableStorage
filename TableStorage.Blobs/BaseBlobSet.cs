@@ -43,6 +43,7 @@ public abstract class BaseBlobSet<T, TClient> : IStorageSet<T>
     public ModelInfo GetModelInfo<TType>() => _infoProvider(typeof(TType));
 
     private readonly LazyAsync<BlobContainerClient> _containerClient;
+    private readonly Lazy<BlobContainerClient> _syncContainerClient;
 
     internal BaseBlobSet(BlobStorageFactory factory, string tableName, BlobOptions options, Func<Type, ModelInfo> infoProvider, IReadOnlyCollection<string> tags)
     {
@@ -52,6 +53,7 @@ public abstract class BaseBlobSet<T, TClient> : IStorageSet<T>
         Options = options;
         Tags = tags;
         _containerClient = new(() => factory.GetClient(tableName));
+        _syncContainerClient = new(() => factory.GetClientSync(tableName));
     }
 
     protected Task<TClient> GetClient(IBlobEntity entity) => GetClient(entity.PartitionKey, entity.RowKey);
@@ -65,6 +67,20 @@ public abstract class BaseBlobSet<T, TClient> : IStorageSet<T>
     protected internal async Task<TClient> GetClient(string id)
     {
         var container = await _containerClient;
+        return GetClient(container, id);
+    }
+
+    protected TClient GetClientSync(IBlobEntity entity) => GetClientSync(entity.PartitionKey, entity.RowKey);
+
+    protected TClient GetClientSync(string partitionKey, string rowKey)
+    {
+        string id = BlobId.Get(partitionKey, rowKey);
+        return GetClientSync(id);
+    }
+
+    protected internal TClient GetClientSync(string id)
+    {
+        BlobContainerClient container = _syncContainerClient.Value;
         return GetClient(container, id);
     }
 
@@ -169,7 +185,47 @@ public abstract class BaseBlobSet<T, TClient> : IStorageSet<T>
         return await blobClient.ExistsAsync(cancellationToken);
     }
 
+    internal async Task<ETag> AddEntityWithETagAsync(T entity, CancellationToken cancellationToken = default)
+    {
+        TClient blob = await GetClient(entity);
+        return await UploadWithConditionsAsync(blob, entity, new BlobRequestConditions { IfNoneMatch = ETag.All }, cancellationToken);
+    }
+
+    internal ETag AddEntityWithETag(T entity)
+    {
+        TClient blob = GetClientSync(entity);
+        return UploadWithConditions(blob, entity, new BlobRequestConditions { IfNoneMatch = ETag.All });
+    }
+
+    internal async Task<ETag> UpdateEntityWithETagAsync(T entity, ETag ifMatch, CancellationToken cancellationToken = default)
+    {
+        TClient blob = await GetClient(entity);
+        return await UploadWithConditionsAsync(blob, entity, new BlobRequestConditions { IfMatch = ifMatch }, cancellationToken);
+    }
+
+    internal ETag UpdateEntityWithETag(T entity, ETag ifMatch)
+    {
+        TClient blob = GetClientSync(entity);
+        return UploadWithConditions(blob, entity, new BlobRequestConditions { IfMatch = ifMatch });
+    }
+
+    internal async Task DeleteEntityWithETagAsync(string partitionKey, string rowKey, ETag ifMatch, CancellationToken cancellationToken = default)
+    {
+        TClient blob = await GetClient(partitionKey, rowKey);
+        _ = await blob.DeleteAsync(conditions: new BlobRequestConditions { IfMatch = ifMatch }, cancellationToken: cancellationToken);
+    }
+
+    internal void DeleteEntityWithETag(string partitionKey, string rowKey, ETag ifMatch)
+    {
+        TClient blob = GetClientSync(partitionKey, rowKey);
+        _ = blob.Delete(conditions: new BlobRequestConditions { IfMatch = ifMatch });
+    }
+
     protected abstract Task Upload(TClient blob, T entity, CancellationToken cancellationToken);
+
+    protected abstract Task<ETag> UploadWithConditionsAsync(TClient blob, T entity, BlobRequestConditions conditions, CancellationToken cancellationToken);
+
+    protected abstract ETag UploadWithConditions(TClient blob, T entity, BlobRequestConditions conditions);
 
     protected Dictionary<string, string> CreateTags(T entity)
     {
@@ -190,6 +246,90 @@ public abstract class BaseBlobSet<T, TClient> : IStorageSet<T>
         }
 
         return tags;
+    }
+
+    internal async Task<(T? Entity, ETag ETag)> GetEntityOrDefaultWithETagAsync(string partitionKey, string rowKey, CancellationToken cancellationToken = default)
+    {
+        TClient blob = await GetClient(partitionKey, rowKey);
+        return await DownloadWithETagAsync(blob, cancellationToken);
+    }
+
+    internal (T? Entity, ETag ETag) GetEntityOrDefaultWithETag(string partitionKey, string rowKey)
+    {
+        TClient blob = GetClientSync(partitionKey, rowKey);
+        return DownloadWithETag(blob);
+    }
+
+    internal async Task<(T? Entity, ETag ETag)> DownloadWithETagAsync(TClient blob, CancellationToken cancellationToken)
+    {
+        Response<BlobDownloadResult> response;
+        try
+        {
+            response = await blob.DownloadContentAsync(cancellationToken);
+        }
+        catch (RequestFailedException ex) when (ex.Status == 404)
+        {
+            return (default, default);
+        }
+
+        BinaryData content = response.Value.Content;
+        ETag etag = response.Value.Details.ETag;
+        if (content.ToMemory().Length == 0)
+        {
+            return (default, etag);
+        }
+
+#if NET
+        await using Stream stream = content.ToStream();
+#else
+        using Stream stream = content.ToStream();
+#endif
+        T? entity = await Options.Serializer.DeserializeAsync<T>(Name, stream, cancellationToken);
+        return (entity, etag);
+    }
+
+    internal (T? Entity, ETag ETag) DownloadWithETag(TClient blob)
+    {
+        Response<BlobDownloadResult> response;
+        try
+        {
+            response = blob.DownloadContent();
+        }
+        catch (RequestFailedException ex) when (ex.Status == 404)
+        {
+            return (default, default);
+        }
+
+        BinaryData content = response.Value.Content;
+        ETag etag = response.Value.Details.ETag;
+        if (content.ToMemory().Length == 0)
+        {
+            return (default, etag);
+        }
+
+        T? entity = DeserializeSync(content);
+        return (entity, etag);
+    }
+
+    private T? DeserializeSync(BinaryData content)
+    {
+        if (Options.Serializer is ISyncBlobSerializer syncSerializer)
+        {
+            return syncSerializer.Deserialize<T>(Name, content);
+        }
+
+        Stream stream = content.ToStream();
+        try
+        {
+            ValueTask<T?> task = Options.Serializer.DeserializeAsync<T>(Name, stream, CancellationToken.None);
+#pragma warning disable VSTHRD002 // Fallback for custom IBlobSerializer implementations that only expose async deserialization.
+            return task.IsCompleted ? task.Result : task.AsTask().GetAwaiter().GetResult();
+#pragma warning restore VSTHRD002
+        }
+        finally
+        {
+            stream.Dispose();
+        }
     }
 
     internal async Task<T?> DownloadAsync(TClient blob, CancellationToken cancellationToken)
@@ -352,6 +492,136 @@ public abstract class BaseBlobSet<T, TClient> : IStorageSet<T>
         await foreach (BlobItem blob in container.GetBlobsAsync(BlobTraits.Tags, BlobStates.None, cancellationToken: cancellationToken))
         {
             yield return blob;
+        }
+    }
+
+    internal async IAsyncEnumerable<(T Entity, ETag ETag)> QueryWithETagAsync(
+        Expression<Func<T, bool>>? filter,
+        int? limit,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        if (limit <= 0)
+        {
+            yield break;
+        }
+
+        int yielded = 0;
+        IAsyncEnumerable<(TClient client, LazyAsync<(T? Entity, ETag ETag)> entity)> results = filter is null
+            ? IterateAllBlobsWithETagAsync(prefix: null, cancellationToken)
+            : Options.QueryHandlerFactory.QueryWithETagAsync(this, filter, cancellationToken);
+
+        await foreach ((TClient _, LazyAsync<(T? Entity, ETag ETag)> lazyEntity) in results)
+        {
+            (T? entity, ETag etag) = await lazyEntity;
+            if (entity is not null)
+            {
+                yield return (entity, etag);
+
+                if (limit.HasValue && ++yielded >= limit.Value)
+                {
+                    yield break;
+                }
+            }
+        }
+    }
+
+    internal IEnumerable<(T Entity, ETag ETag)> QueryWithETag(
+        Expression<Func<T, bool>>? filter,
+        int? limit)
+    {
+        if (limit <= 0)
+        {
+            yield break;
+        }
+
+        int yielded = 0;
+        IEnumerable<(TClient client, Lazy<(T? Entity, ETag ETag)> entity)> results = filter is null
+            ? IterateAllBlobsWithETag(prefix: null)
+            : Options.QueryHandlerFactory.QueryWithETag(this, filter);
+
+        foreach ((TClient _, Lazy<(T? Entity, ETag ETag)> lazyEntity) in results)
+        {
+            (T? entity, ETag etag) = lazyEntity.Value;
+            if (entity is not null)
+            {
+                yield return (entity, etag);
+
+                if (limit.HasValue && ++yielded >= limit.Value)
+                {
+                    yield break;
+                }
+            }
+        }
+    }
+
+    internal async IAsyncEnumerable<(TClient client, LazyAsync<(T? Entity, ETag ETag)> entity)> IterateAllBlobsWithETagAsync(
+        string? prefix,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        BlobContainerClient container = await _containerClient;
+        BlobTraits traits = Options.UseTags ? BlobTraits.Tags : BlobTraits.None;
+
+        await foreach (BlobItem blob in container.GetBlobsAsync(traits, BlobStates.None, prefix: prefix, cancellationToken: cancellationToken))
+        {
+            TClient client = GetClient(container, blob.Name);
+            yield return (client, new(() => DownloadWithETagAsync(client, cancellationToken)));
+        }
+    }
+
+    internal IEnumerable<(TClient client, Lazy<(T? Entity, ETag ETag)> entity)> IterateAllBlobsWithETag(string? prefix)
+    {
+        BlobContainerClient container = _syncContainerClient.Value;
+        BlobTraits traits = Options.UseTags ? BlobTraits.Tags : BlobTraits.None;
+
+        foreach (BlobItem blob in container.GetBlobs(traits, BlobStates.None, prefix: prefix))
+        {
+            TClient client = GetClient(container, blob.Name);
+            yield return (client, new(() => DownloadWithETag(client)));
+        }
+    }
+
+    internal IEnumerable<BlobItem> GetAllBlobItemsSync(string? prefix = null)
+    {
+        BlobContainerClient container = _syncContainerClient.Value;
+        BlobTraits traits = Options.UseTags ? BlobTraits.Tags : BlobTraits.None;
+
+        foreach (BlobItem blob in container.GetBlobs(traits, BlobStates.None, prefix: prefix))
+        {
+            yield return blob;
+        }
+    }
+
+    internal async IAsyncEnumerable<(TClient client, LazyAsync<(T? Entity, ETag ETag)> entity)> IterateBlobsByTagWithETagAsync(
+        string filter,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        if (!Options.UseTags)
+        {
+            throw new InvalidOperationException("Tags is disabled yet we ended up in a tags call");
+        }
+
+        BlobContainerClient container = await _containerClient;
+
+        await foreach (TaggedBlobItem blob in container.FindBlobsByTagsAsync(filter, cancellationToken))
+        {
+            TClient client = GetClient(container, blob.BlobName);
+            yield return (client, new(() => DownloadWithETagAsync(client, cancellationToken)));
+        }
+    }
+
+    internal IEnumerable<(TClient client, Lazy<(T? Entity, ETag ETag)> entity)> IterateBlobsByTagWithETag(string filter)
+    {
+        if (!Options.UseTags)
+        {
+            throw new InvalidOperationException("Tags is disabled yet we ended up in a tags call");
+        }
+
+        BlobContainerClient container = _syncContainerClient.Value;
+
+        foreach (TaggedBlobItem blob in container.FindBlobsByTags(filter))
+        {
+            TClient client = GetClient(container, blob.BlobName);
+            yield return (client, new(() => DownloadWithETag(client)));
         }
     }
 

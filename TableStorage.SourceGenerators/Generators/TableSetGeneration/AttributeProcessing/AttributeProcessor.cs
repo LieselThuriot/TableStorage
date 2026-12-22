@@ -59,7 +59,7 @@ internal static class AttributeProcessor
         AttributeSyntax tablesetAttribute,
         INamedTypeSymbol classSymbol)
     {
-        List<PrettyMemberToGenerate> prettyMembers = new(2);
+        List<PrettyMemberToGenerate> prettyMembers = [with(2)];
 
         string? partitionKeyProxy = GetArgumentValue(tablesetAttribute, "PartitionKey");
         if (partitionKeyProxy != null)

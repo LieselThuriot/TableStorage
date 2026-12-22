@@ -1,6 +1,6 @@
 <Project>
 	<PropertyGroup>
-		<TargetFrameworks>netstandard2.0;net10.0</TargetFrameworks>
+		<TargetFrameworks>netstandard2.0;net11.0</TargetFrameworks>
 		<LangVersion>latest</LangVersion>
 		<Nullable>enable</Nullable>
 		<ImplicitUsings>enable</ImplicitUsings>
@@ -12,8 +12,8 @@
 		<AnalysisLevel>latest</AnalysisLevel>
 	</PropertyGroup>
 
-	<!-- RuntimeCompilations packages generate code at runtime, so they can't be AOT compatible -->
-	<PropertyGroup Condition="'$(TargetFramework)' == 'net10.0' And !$(MSBuildProjectName.EndsWith('.Tests')) And !$(MSBuildProjectName.EndsWith('.RuntimeCompilations'))">
+	<!-- RuntimeCompilations packages generate code at runtime and EntityFrameworkCore isn't AOT compatible, so they can't be AOT compatible -->
+	<PropertyGroup Condition="'$(TargetFramework)' == 'net11.0' And !$(MSBuildProjectName.EndsWith('.Tests')) And !$(MSBuildProjectName.EndsWith('.RuntimeCompilations')) And !$(MSBuildProjectName.EndsWith('.EntityFrameworkCore'))">
 		<IsAotCompatible>true</IsAotCompatible>
 	</PropertyGroup>
 	

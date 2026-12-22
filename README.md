@@ -16,6 +16,8 @@ A streamlined, source-generated way of working with Azure Data Tables and Blob S
 | [TableStorage.RuntimeCompilations](https://www.nuget.org/packages/TableStorage.RuntimeCompilations) | Runtime LINQ compilation for table queries |
 | [TableStorage.Blobs.RuntimeCompilations](https://www.nuget.org/packages/TableStorage.Blobs.RuntimeCompilations) | Runtime LINQ compilation for blob queries |
 | [TableStorage.Fluent.RuntimeCompilations](https://www.nuget.org/packages/TableStorage.Fluent.RuntimeCompilations) | Runtime LINQ compilation for fluent queries |
+| [TableStorage.EntityFrameworkCore](https://www.nuget.org/packages/TableStorage.EntityFrameworkCore) | Entity Framework Core provider for Table Storage |
+| [TableStorage.Blobs.EntityFrameworkCore](https://www.nuget.org/packages/TableStorage.Blobs.EntityFrameworkCore) | Entity Framework Core provider for Blob Storage (Block and Append blobs) |
 
 ## Installation
 
@@ -436,7 +438,7 @@ Since this is not supported when publishing with Native AOT, you can use the `Ta
 <Project Sdk="Microsoft.NET.Sdk">
 	<PropertyGroup>
 		<OutputType>Exe</OutputType>
-		<TargetFramework>net10.0</TargetFramework>
+		<TargetFramework>net11.0</TargetFramework>
 		<PublishAot>true</PublishAot>
 		<TableStorageSerializerContext>TableStorage.Tests.Contexts.ModelSerializationContext</TableStorageSerializerContext>
 	</PropertyGroup>
@@ -489,6 +491,49 @@ Three discriminator strategies are available:
 - `FluentRowTableEntity<T1, T2>` — uses the `RowKey` as discriminator
 
 See the [TableStorage.Fluent README](TableStorage.Fluent/README.md) for full documentation.
+
+## Entity Framework Core
+
+The EF Core providers let you use `DbContext`, `DbSet<T>`, and LINQ on top of Table and Blob Storage. Table sets map to tables, and `[TableSet(SupportBlobs = true)]` sets map to Block or Append blob containers.
+
+```bash
+dotnet add package TableStorage.EntityFrameworkCore
+dotnet add package TableStorage.Blobs.EntityFrameworkCore  # Blob Storage support
+```
+
+### Quick Example
+
+```csharp
+[TableSet]
+public partial class Customer
+{
+    public string Name { get; set; }
+    public bool Active { get; set; }
+}
+
+public class MyDbContext(DbContextOptions<MyDbContext> options) : DbContext(options)
+{
+    public DbSet<Customer> Customers { get; set; }
+}
+
+// Registration
+builder.Services.AddDbContext<MyDbContext>(options =>
+    options.UseTableStorage(connectionString));
+
+// Usage
+context.Customers.Add(new Customer { Name = "Contoso", Active = true });
+await context.SaveChangesAsync();
+
+var active = await context.Customers
+    .Where(x => x.Active)
+    .ToListAsync();
+```
+
+No `OnModelCreating` is needed. Each `DbSet<T>` maps to a table named after the property.
+
+> **Note:** The EF Core providers are not compatible with Native AOT.
+
+See the [TableStorage.EntityFrameworkCore README](TableStorage.EntityFrameworkCore/README.md) and the [TableStorage.Blobs.EntityFrameworkCore README](TableStorage.Blobs.EntityFrameworkCore/README.md) for full documentation.
 
 ## RuntimeCompilations
 

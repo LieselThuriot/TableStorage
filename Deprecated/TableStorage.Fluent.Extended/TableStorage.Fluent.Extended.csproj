@@ -6,7 +6,7 @@
 		publish it and mark the package as deprecated on nuget.org with TableStorage.Fluent as the alternative.
 	-->
 	<PropertyGroup>
-		<TargetFrameworks>netstandard2.1;net10.0</TargetFrameworks>
+		<TargetFrameworks>netstandard2.1;net11.0</TargetFrameworks>
 		<IncludeBuildOutput>false</IncludeBuildOutput>
 		<IncludeSymbols>false</IncludeSymbols>
 		<PackageReadmeFile>README.md</PackageReadmeFile>

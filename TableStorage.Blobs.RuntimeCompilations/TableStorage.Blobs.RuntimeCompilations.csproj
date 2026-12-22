@@ -26,6 +26,7 @@
 	</ItemGroup>
 
 	<ItemGroup>
+		<InternalsVisibleTo Include="TableStorage.Blobs.EntityFrameworkCore" />
 		<ProjectReference Include="..\TableStorage.Blobs\TableStorage.Blobs.csproj" PackageVersion="[^,$)" />
 	</ItemGroup>
 </Project>

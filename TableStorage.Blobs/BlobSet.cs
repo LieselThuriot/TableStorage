@@ -30,4 +30,40 @@ public sealed class BlobSet<T> : BaseBlobSet<T, BlobClient>
 
         return blob.UploadAsync(data, options, cancellationToken);
     }
+
+    protected override async Task<ETag> UploadWithConditionsAsync(BlobClient blob, T entity, BlobRequestConditions conditions, CancellationToken cancellationToken)
+    {
+        BinaryData data = Options.Serializer.Serialize(Name, entity);
+
+        BlobUploadOptions options = new()
+        {
+            Conditions = conditions
+        };
+
+        if (Options.UseTags)
+        {
+            options.Tags = CreateTags(entity);
+        }
+
+        Response<BlobContentInfo> response = await blob.UploadAsync(data, options, cancellationToken);
+        return response.Value.ETag;
+    }
+
+    protected override ETag UploadWithConditions(BlobClient blob, T entity, BlobRequestConditions conditions)
+    {
+        BinaryData data = Options.Serializer.Serialize(Name, entity);
+
+        BlobUploadOptions options = new()
+        {
+            Conditions = conditions
+        };
+
+        if (Options.UseTags)
+        {
+            options.Tags = CreateTags(entity);
+        }
+
+        Response<BlobContentInfo> response = blob.Upload(data, options);
+        return response.Value.ETag;
+    }
 }

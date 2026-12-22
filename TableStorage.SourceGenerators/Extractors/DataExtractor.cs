@@ -33,21 +33,23 @@ internal static class DataExtractor
     /// <summary>
     /// Known TableSet type names for fast lookup.
     /// </summary>
-    private static readonly HashSet<string> s_tableSetTypeNames = new(StringComparer.Ordinal)
-    {
+    private static readonly HashSet<string> s_tableSetTypeNames =
+    [
+        with(StringComparer.Ordinal),
         "TableSet",
         "DefaultTableSet",
         "ChangeTrackingTableSet"
-    };
+    ];
 
     /// <summary>
     /// Known BlobSet type names for fast lookup.
     /// </summary>
-    private static readonly HashSet<string> s_blobSetTypeNames = new(StringComparer.Ordinal)
-    {
+    private static readonly HashSet<string> s_blobSetTypeNames =
+    [
+        with(StringComparer.Ordinal),
         "BlobSet",
         "AppendBlobSet"
-    };
+    ];
 
     /// <summary>
     /// Extracts table context class information from a GeneratorAttributeSyntaxContext.

@@ -45,7 +45,7 @@ internal static class MemberProcessor
     {
         // Get all properties including inherited ones
         var allProperties = GetAllProperties(classSymbol);
-        List<MemberToGenerate> members = new(allProperties.Count);
+        List<MemberToGenerate> members = [with(allProperties.Count)];
 
         foreach (IPropertySymbol property in allProperties)
         {

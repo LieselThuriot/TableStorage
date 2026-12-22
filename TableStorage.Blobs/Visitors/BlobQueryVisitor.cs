@@ -81,6 +81,18 @@ internal sealed class BlobQueryVisitor(ModelInfo modelInfo, IEnumerable<string> 
         return base.VisitInvocation(node);
     }
 
+    protected override Expression VisitUnary(UnaryExpression node)
+    {
+        if (node.NodeType is ExpressionType.Not)
+        {
+            _error = true;
+            _simpleFilter = false;
+            TagOnlyFilter = false;
+        }
+
+        return base.VisitUnary(node);
+    }
+
     protected override Expression VisitBinary(BinaryExpression node)
     {
         node = (BinaryExpression)base.VisitBinary(node);
@@ -106,10 +118,20 @@ internal sealed class BlobQueryVisitor(ModelInfo modelInfo, IEnumerable<string> 
             {
                 if (left is "")
                 {
+                    if (node.NodeType is ExpressionType.Or or ExpressionType.OrElse)
+                    {
+                        _error = true;
+                    }
+
                     _filters[node] = Filter = right;
                 }
                 else if (right is "")
                 {
+                    if (node.NodeType is ExpressionType.Or or ExpressionType.OrElse)
+                    {
+                        _error = true;
+                    }
+
                     _filters[node] = Filter = left;
                 }
                 else
@@ -136,7 +158,7 @@ internal sealed class BlobQueryVisitor(ModelInfo modelInfo, IEnumerable<string> 
                 if (value is not null)
                 {
                     string sqlOperand = ToSqlOperand(type);
-                    filter = $"partition {sqlOperand} '{value}'";
+                    filter = $"partition {sqlOperand} '{EscapeTagLiteral(value)}'";
                     Tags.Set("partition", value, sqlOperand);
                     return true;
                 }
@@ -147,7 +169,7 @@ internal sealed class BlobQueryVisitor(ModelInfo modelInfo, IEnumerable<string> 
                 if (value is not null)
                 {
                     string sqlOperand = ToSqlOperand(type);
-                    filter = $"row {sqlOperand} '{value}'";
+                    filter = $"row {sqlOperand} '{EscapeTagLiteral(value)}'";
                     Tags.Set("row", value, sqlOperand);
                     return true;
                 }
@@ -159,7 +181,7 @@ internal sealed class BlobQueryVisitor(ModelInfo modelInfo, IEnumerable<string> 
                 {
                     string sqlOperand = ToSqlOperand(type);
                     filter = $"""
-                    "{member.Member.Name}" {sqlOperand} '{value}'
+                    "{member.Member.Name}" {sqlOperand} '{EscapeTagLiteral(value)}'
                     """;
 
                     Tags.Set(member.Member.Name, value, sqlOperand);
@@ -176,6 +198,13 @@ internal sealed class BlobQueryVisitor(ModelInfo modelInfo, IEnumerable<string> 
         filter = null;
         return false;
     }
+
+    private static string EscapeTagLiteral(string value)
+#if NET
+        => value.Replace("'", "''", StringComparison.Ordinal);
+#else
+        => value.Replace("'", "''");
+#endif
 
     private object? GetValue(Expression node)
     {

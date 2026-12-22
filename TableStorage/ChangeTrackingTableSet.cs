@@ -72,6 +72,28 @@ internal sealed class ChangeTrackingTableSet<T> : TableSet<T>
         }
     }
 
+    internal override async Task<List<(TableTransactionAction Action, Response Response)>> SubmitTransactionWithResponsesAsync(IEnumerable<TableTransactionAction> transactionActions, TransactionSafety transactionSafety, CancellationToken cancellationToken = default)
+    {
+        List<(TableTransactionAction Action, Response Response)> results = await base.SubmitTransactionWithResponsesAsync(transactionActions, transactionSafety, cancellationToken);
+        foreach (IChangeTracking entity in results.Select(x => x.Action.Entity).OfType<IChangeTracking>())
+        {
+            entity.AcceptChanges();
+        }
+
+        return results;
+    }
+
+    internal override List<(TableTransactionAction Action, Response Response)> SubmitTransactionWithResponses(IEnumerable<TableTransactionAction> transactionActions, TransactionSafety transactionSafety)
+    {
+        List<(TableTransactionAction Action, Response Response)> results = base.SubmitTransactionWithResponses(transactionActions, transactionSafety);
+        foreach (IChangeTracking entity in results.Select(x => x.Action.Entity).OfType<IChangeTracking>())
+        {
+            entity.AcceptChanges();
+        }
+
+        return results;
+    }
+
     public async override Task UpdateEntityAsync(T entity, ETag ifMatch, TableUpdateMode? mode, CancellationToken cancellationToken = default)
     {
         TableClient client = await LazyClient;
@@ -115,6 +137,31 @@ internal sealed class ChangeTrackingTableSet<T> : TableSet<T>
     public async override IAsyncEnumerable<T> QueryAsync(Expression<Func<T, bool>> filter, int? maxPerPage, IEnumerable<string>? select, [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         await foreach (T entity in base.QueryAsync(filter, maxPerPage, select, cancellationToken))
+        {
+            entity.AcceptChanges();
+            yield return entity;
+        }
+    }
+
+    internal override T? GetEntityOrDefault(string partitionKey, string rowKey, IEnumerable<string>? select)
+    {
+        T? entity = base.GetEntityOrDefault(partitionKey, rowKey, select);
+        entity?.AcceptChanges();
+        return entity;
+    }
+
+    internal override IEnumerable<T> Query(string? filter, int? maxPerPage, IEnumerable<string>? select)
+    {
+        foreach (T entity in base.Query(filter, maxPerPage, select))
+        {
+            entity.AcceptChanges();
+            yield return entity;
+        }
+    }
+
+    internal override IEnumerable<T> Query(Expression<Func<T, bool>> filter, int? maxPerPage, IEnumerable<string>? select)
+    {
+        foreach (T entity in base.Query(filter, maxPerPage, select))
         {
             entity.AcceptChanges();
             yield return entity;

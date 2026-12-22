@@ -26,6 +26,14 @@ public static class BlobStorageSetup
             configure(options);
         }
 
+        EnsureDefaultSerializer(options);
+
+        BlobStorageFactory factory = new(client, options.CreateContainerIfNotExists);
+        return new(factory, options);
+    }
+
+    internal static void EnsureDefaultSerializer(BlobOptions options)
+    {
         if (options.Serializer is null)
         {
 #if NET
@@ -36,9 +44,6 @@ public static class BlobStorageSetup
 #endif
             options.Serializer = JsonBlobSerializer.Instance;
         }
-
-        BlobStorageFactory factory = new(client, options.CreateContainerIfNotExists);
-        return new(factory, options);
     }
 
     private sealed class BlobSetCreator(BlobStorageFactory factory, BlobOptions options) : IBlobCreator
@@ -50,7 +55,7 @@ public static class BlobStorageSetup
         AppendBlobSet<T> IBlobCreator.CreateAppendSet<T>(string tableName, Func<Type, ModelInfo> infoProvider, params IReadOnlyCollection<string> tags) => new(_factory, tableName, _options, infoProvider, tags);
     }
 
-    private sealed class JsonBlobSerializer : IBlobSerializer
+    private sealed class JsonBlobSerializer : ISyncBlobSerializer
     {
         public static readonly IBlobSerializer Instance = new JsonBlobSerializer();
 
@@ -68,10 +73,13 @@ public static class BlobStorageSetup
             BinaryData data = await BinaryData.FromStreamAsync(entity, cancellationToken);
             return data.ToObjectFromJson<T>(_options);
         }
+
+        public T? Deserialize<T>(string _, BinaryData entity) where T : IBlobEntity
+            => entity.ToObjectFromJson<T>(_options);
     }
 }
 
-public sealed class AotJsonBlobSerializer(JsonSerializerContext context) : IBlobSerializer
+public sealed class AotJsonBlobSerializer(JsonSerializerContext context) : ISyncBlobSerializer
 {
     private readonly JsonSerializerContext _context = context;
 
@@ -80,6 +88,9 @@ public sealed class AotJsonBlobSerializer(JsonSerializerContext context) : IBlob
 
     public ValueTask<T?> DeserializeAsync<T>(string _, Stream entity, CancellationToken cancellationToken) where T : IBlobEntity
         => JsonSerializer.DeserializeAsync(entity, GetTypeInfo<T>(), cancellationToken);
+
+    public T? Deserialize<T>(string _, BinaryData entity) where T : IBlobEntity
+        => JsonSerializer.Deserialize(entity.ToMemory().Span, GetTypeInfo<T>());
 
     private JsonTypeInfo<T> GetTypeInfo<T>()
         => _context.GetTypeInfo(typeof(T)) as JsonTypeInfo<T> ?? throw new InvalidOperationException("No JsonTypeInfo for type " + typeof(T).FullName);

@@ -14,6 +14,7 @@ public abstract class TableSet<T> : IStorageSet<T>
     public string EntityType => ModelInfo.EntityType.Name;
 
     internal LazyAsync<TableClient> LazyClient { get; }
+    internal Lazy<TableClient> LazySyncClient { get; }
     internal TableOptions Options { get; }
 
     public ModelInfo ModelInfo { get; }
@@ -26,6 +27,7 @@ public abstract class TableSet<T> : IStorageSet<T>
         ModelInfo = infoProvider(typeof(T));
         Name = tableName;
         LazyClient = new(() => factory.GetClient(tableName));
+        LazySyncClient = new(() => factory.GetClientSync(tableName));
         Options = options;
     }
 
@@ -75,6 +77,126 @@ public abstract class TableSet<T> : IStorageSet<T>
         {
             TableClient client = await LazyClient;
             await client.SubmitTransactionAsync(transactionActions, cancellationToken);
+        }
+    }
+
+    internal virtual Task<List<(TableTransactionAction Action, Response Response)>> SubmitTransactionWithResponsesAsync(IEnumerable<TableTransactionAction> transactionActions, TransactionSafety transactionSafety, CancellationToken cancellationToken = default)
+    {
+        return transactionSafety switch
+        {
+            TransactionSafety.Enabled => SafelySubmit(),
+            TransactionSafety.Disabled => UnsafelySubmit(),
+            _ => throw new NotSupportedException(),
+        };
+
+        async Task<List<(TableTransactionAction Action, Response Response)>> SafelySubmit()
+        {
+            TableClient client = await LazyClient;
+            List<(TableTransactionAction Action, Response Response)> results = [];
+
+            foreach (IGrouping<string, TableTransactionAction>? partition in transactionActions.GroupBy(x => x.Entity.PartitionKey))
+            {
+                foreach (IEnumerable<TableTransactionAction> chunk in partition.Chunk(Options.TransactionChunkSize))
+                {
+                    TableTransactionAction[] chunkActions = chunk as TableTransactionAction[] ?? [.. chunk];
+                    if (chunkActions.Length == 0)
+                    {
+                        continue;
+                    }
+
+                    Response<IReadOnlyList<Response>> response = await client.SubmitTransactionAsync(chunkActions, cancellationToken);
+                    IReadOnlyList<Response> responses = response.Value;
+
+                    for (int i = 0; i < chunkActions.Length; i++)
+                    {
+                        results.Add((chunkActions[i], responses[i]));
+                    }
+                }
+            }
+
+            return results;
+        }
+
+        async Task<List<(TableTransactionAction Action, Response Response)>> UnsafelySubmit()
+        {
+            TableClient client = await LazyClient;
+            TableTransactionAction[] actions = transactionActions as TableTransactionAction[] ?? [.. transactionActions];
+
+            if (actions.Length == 0)
+            {
+                return [];
+            }
+
+            List<(TableTransactionAction Action, Response Response)> results = [];
+            Response<IReadOnlyList<Response>> response = await client.SubmitTransactionAsync(actions, cancellationToken);
+            IReadOnlyList<Response> responses = response.Value;
+
+            for (int i = 0; i < actions.Length; i++)
+            {
+                results.Add((actions[i], responses[i]));
+            }
+
+            return results;
+        }
+    }
+
+    internal virtual List<(TableTransactionAction Action, Response Response)> SubmitTransactionWithResponses(IEnumerable<TableTransactionAction> transactionActions, TransactionSafety transactionSafety)
+    {
+        return transactionSafety switch
+        {
+            TransactionSafety.Enabled => SafelySubmit(),
+            TransactionSafety.Disabled => UnsafelySubmit(),
+            _ => throw new NotSupportedException(),
+        };
+
+        List<(TableTransactionAction Action, Response Response)> SafelySubmit()
+        {
+            TableClient client = LazySyncClient.Value;
+            List<(TableTransactionAction Action, Response Response)> results = [];
+
+            foreach (IGrouping<string, TableTransactionAction>? partition in transactionActions.GroupBy(x => x.Entity.PartitionKey))
+            {
+                foreach (IEnumerable<TableTransactionAction> chunk in partition.Chunk(Options.TransactionChunkSize))
+                {
+                    TableTransactionAction[] chunkActions = chunk as TableTransactionAction[] ?? [.. chunk];
+                    if (chunkActions.Length == 0)
+                    {
+                        continue;
+                    }
+
+                    Response<IReadOnlyList<Response>> response = client.SubmitTransaction(chunkActions);
+                    IReadOnlyList<Response> responses = response.Value;
+
+                    for (int i = 0; i < chunkActions.Length; i++)
+                    {
+                        results.Add((chunkActions[i], responses[i]));
+                    }
+                }
+            }
+
+            return results;
+        }
+
+        List<(TableTransactionAction Action, Response Response)> UnsafelySubmit()
+        {
+            TableClient client = LazySyncClient.Value;
+            TableTransactionAction[] actions = transactionActions as TableTransactionAction[] ?? [.. transactionActions];
+
+            if (actions.Length == 0)
+            {
+                return [];
+            }
+
+            List<(TableTransactionAction Action, Response Response)> results = [];
+            Response<IReadOnlyList<Response>> response = client.SubmitTransaction(actions);
+            IReadOnlyList<Response> responses = response.Value;
+
+            for (int i = 0; i < actions.Length; i++)
+            {
+                results.Add((actions[i], responses[i]));
+            }
+
+            return results;
         }
     }
 
@@ -169,6 +291,66 @@ public abstract class TableSet<T> : IStorageSet<T>
         }
 
         await foreach (T entity in client.QueryAsync(filter, maxPerPage, select, cancellationToken))
+        {
+            yield return entity;
+        }
+    }
+
+    internal async Task<TableClient> GetClientAsync() => await LazyClient;
+
+    internal TableClient GetClientSync() => LazySyncClient.Value;
+
+    internal virtual T? GetEntityOrDefault(string partitionKey, string rowKey, IEnumerable<string>? select)
+    {
+        TableClient client = LazySyncClient.Value;
+        NullableResponse<T> result = client.GetEntityIfExists<T>(partitionKey, rowKey, select);
+        return result.HasValue ? result.Value : default;
+    }
+
+    internal virtual IEnumerable<T> Query(string? filter, int? maxPerPage, IEnumerable<string>? select)
+    {
+        TableClient client = LazySyncClient.Value;
+        foreach (T entity in client.Query<T>(filter, maxPerPage ?? Options.PageSize, select))
+        {
+            yield return entity;
+        }
+    }
+
+    internal virtual IEnumerable<T> Query(Expression<Func<T, bool>> filter, int? maxPerPage, IEnumerable<string>? select)
+    {
+        if (ModelInfo.HasProxies())
+        {
+            WhereVisitor visitor = new(ModelInfo);
+            filter = (Expression<Func<T, bool>>)visitor.Visit(filter);
+        }
+
+        return InternalQuery(filter, maxPerPage, select);
+    }
+
+    internal IEnumerable<T> InternalQuery(Expression<Func<T, bool>> filter, int? maxPerPage, IEnumerable<string>? select)
+    {
+        TableClient client = LazySyncClient.Value;
+        maxPerPage ??= Options.PageSize;
+
+        if (Options.OptimizeQueries)
+        {
+            List<Expression<Func<T, bool>>>? splitFilters = PartitionKeySplitVisitor.TrySplit(filter);
+
+            if (splitFilters is { Count: > 1 })
+            {
+                foreach (Expression<Func<T, bool>> splitFilter in splitFilters)
+                {
+                    foreach (T entity in client.Query(splitFilter, maxPerPage, select))
+                    {
+                        yield return entity;
+                    }
+                }
+
+                yield break;
+            }
+        }
+
+        foreach (T entity in client.Query(filter, maxPerPage, select))
         {
             yield return entity;
         }

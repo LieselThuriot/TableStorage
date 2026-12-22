@@ -30,6 +30,8 @@
 		<InternalsVisibleTo Include="TableStorage.Fluent" />
 		<InternalsVisibleTo Include="TableStorage.Blobs" />
 		<InternalsVisibleTo Include="TableStorage.Blobs.RuntimeCompilations" />
+		<InternalsVisibleTo Include="TableStorage.EntityFrameworkCore" />
+		<InternalsVisibleTo Include="TableStorage.Blobs.EntityFrameworkCore" />
 		<InternalsVisibleTo Include="TableStorage.Tests" />
 	</ItemGroup>
 

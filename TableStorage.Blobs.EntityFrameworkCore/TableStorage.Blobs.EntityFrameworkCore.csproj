@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<PropertyGroup>
+		<TargetFrameworks></TargetFrameworks>
+		<TargetFramework>net11.0</TargetFramework>
+		<GeneratePackageOnBuild Condition="$(Configuration) == 'Release'">True</GeneratePackageOnBuild>
+		<PackageReadmeFile>README.md</PackageReadmeFile>
+		<PackageIcon>TableStorage.png</PackageIcon>
+		<RootNamespace>TableStorage.Blobs.EntityFrameworkCore</RootNamespace>
+		<VersionPrefix>$(MajorMinorVersion).$(BuildVersion)</VersionPrefix>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<None Include="README.md">
+			<Pack>True</Pack>
+			<PackagePath>\</PackagePath>
+		</None>
+		<None Include="..\TableStorage\TableStorage.png" Pack="True" PackagePath="\" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<PackageReference Include="Microsoft.EntityFrameworkCore" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<InternalsVisibleTo Include="TableStorage.Tests" />
+		<ProjectReference Include="..\TableStorage.EntityFrameworkCore\TableStorage.EntityFrameworkCore.csproj" PackageVersion="[^,$)" />
+		<ProjectReference Include="..\TableStorage.Blobs\TableStorage.Blobs.csproj" PackageVersion="[^,$)" />
+		<ProjectReference Include="..\TableStorage.Blobs.RuntimeCompilations\TableStorage.Blobs.RuntimeCompilations.csproj" PackageVersion="[^,$)" />
+	</ItemGroup>
+</Project>

@@ -3,11 +3,11 @@ using System.Reflection;
 
 namespace TableStorage.Visitors;
 
-internal sealed class BlobTagAccessor(IDictionary<string, string> dictionary)
+internal sealed class BlobTagAccessor(IDictionary<string, string>? dictionary)
 {
-    private readonly IDictionary<string, string> _dictionary = dictionary;
+    private readonly IDictionary<string, string>? _dictionary = dictionary;
 
-    public string? Get(string key) => _dictionary.TryGetValue(key, out string? value) ? value : null;
+    public string? Get(string key) => _dictionary is not null && _dictionary.TryGetValue(key, out string? value) ? value : null;
 
     public static readonly MethodInfo MethodInfo = typeof(BlobTagAccessor).GetMethod(nameof(Get))!;
 }
