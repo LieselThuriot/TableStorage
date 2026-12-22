@@ -244,6 +244,100 @@ catch (DbUpdateConcurrencyException)
 }
 ```
 
+## Polymorphic Tables (TPH)
+
+Table-per-hierarchy (TPH) stores several derived types in one table. Declare an abstract base class without `[TableSet]`, put `[TableSet]` on each concrete derived class, and register the derived types with `[TableDerivedType<T>]` (on the base class or on the `DbSet<T>` property). No `OnModelCreating` is required:
+
+```csharp
+using TableStorage;
+using TableStorage.EntityFrameworkCore;
+
+[TableDerivedType<Customer>]
+[TableDerivedType<Order>]
+public abstract class BaseRecord
+{
+    public string PartitionKey { get; set; } = string.Empty;
+    public string RowKey { get; set; } = string.Empty;
+}
+
+[TableSet(PartitionKey = nameof(PartitionKey), RowKey = nameof(RowKey))]
+public partial class Customer : BaseRecord
+{
+    public string? Name { get; set; }
+}
+
+[TableSet(PartitionKey = nameof(PartitionKey), RowKey = nameof(RowKey))]
+public partial class Order : BaseRecord
+{
+    public double Total { get; set; }
+}
+
+public class RecordContext(DbContextOptions<RecordContext> options) : DbContext(options)
+{
+    public DbSet<BaseRecord> Records { get; set; }
+}
+```
+
+The base type gets the table. Derived types share it, and each row carries a discriminator. By default the discriminator is a `$type` column that holds the concrete class name (`"Customer"`, `"Order"`). Every concrete type must be `[TableSet]`, or model validation fails.
+
+Queries on the base set return the concrete types. Use `OfType<T>()` to narrow a query to one type. If you also expose a derived `DbSet<Customer>`, `FindAsync` on it returns `null` when the row is a different type:
+
+```csharp
+List<BaseRecord> everything = await context.Records.ToListAsync();
+
+List<Customer> active = await context.Records.OfType<Customer>()
+    .Where(c => c.Name != null)
+    .ToListAsync();
+
+BaseRecord? record = await context.Records.FindAsync("EU", "1");
+Customer? customer = await context.Customers.FindAsync("EU", "1"); // null if the row is an Order
+```
+
+The default `$type` discriminator is wire-compatible with `TableStorage.Fluent`. A `FluentTableEntity<Customer, Order>` writes and reads the same rows, because its `$type` is the type name. You can write through one and read through the other, and `SwitchCase(...)` on the fluent entity dispatches on the same type names.
+
+### Custom Discriminators
+
+You can choose a different discriminator column or custom discriminator values with `[TableDiscriminator]` and `[TableDerivedType<T>(value)]` on either the base class or the `DbSet<T>` property:
+
+```csharp
+[TableDiscriminator(TableDiscriminatorMode.RowKey)]
+[TableDerivedType<Profile>("PROFILE")]
+[TableDerivedType<Settings>("SETTINGS")]
+public abstract class UserRecord
+{
+    public string PartitionKey { get; set; } = string.Empty;
+    public string RowKey { get; set; } = string.Empty;
+}
+```
+
+Or on the `DbSet<T>` property (for example, with a custom shadow column name):
+
+```csharp
+public class RecordContext(DbContextOptions<RecordContext> options) : DbContext(options)
+{
+    [TableDiscriminator("Kind")]
+    [TableDerivedType<Customer>("C")]
+    [TableDerivedType<Order>("O")]
+    public DbSet<BaseRecord> Records { get; set; }
+}
+```
+
+`TableDiscriminatorMode` supports `DollarType` (the default `$type` column), `PartitionKey`, and `RowKey` (including aliased key properties).
+
+You can also configure the discriminator through EF Core's Fluent API in `OnModelCreating`, which takes precedence over attributes:
+
+```csharp
+protected override void OnModelCreating(ModelBuilder modelBuilder)
+{
+    modelBuilder.Entity<BaseRecord>()
+        .HasDiscriminator(x => x.PartitionKey)
+        .HasValue<Customer>(nameof(Customer))
+        .HasValue<Order>(nameof(Order));
+}
+```
+
+With a `PartitionKey` discriminator, the partition key of each row is the type name, so it can't also group rows by tenant. With a `RowKey` discriminator, each partition holds at most one row per derived type (useful for per-user or per-tenant singletons like `PROFILE` and `SETTINGS`).
+
 ## LINQ Queries
 
 Queries run against the table service. Unsupported operators throw an `InvalidOperationException` at translation time.

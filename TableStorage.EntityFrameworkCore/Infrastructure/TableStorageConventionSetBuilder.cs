@@ -12,7 +12,11 @@ public sealed class TableStorageConventionSetBuilder(ProviderConventionSetBuilde
         ConventionSet conventionSet = base.CreateConventionSet();
 
         conventionSet.Remove(typeof(KeyDiscoveryConvention));
-        conventionSet.EntityTypeAddedConventions.Add(new TableSetConvention(Dependencies));
+
+        TableSetConvention tableSetConvention = new(Dependencies);
+        conventionSet.EntityTypeAddedConventions.Add(tableSetConvention);
+        conventionSet.EntityTypeBaseTypeChangedConventions.Add(tableSetConvention);
+        conventionSet.ModelFinalizingConventions.Add(new TableStorageDiscriminatorConvention(Dependencies));
 
         return conventionSet;
     }

@@ -164,6 +164,152 @@ public partial class EfClassBlobOverriddenByTablePropEntity
     public string? Name { get; set; }
 }
 
+public abstract class EfTphBaseRecord
+{
+    public string PartitionKey { get; set; } = string.Empty;
+    public string RowKey { get; set; } = string.Empty;
+    public string? CreatedBy { get; set; }
+}
+
+[TableSet(PartitionKey = nameof(PartitionKey), RowKey = nameof(RowKey))]
+public partial class EfTphCustomer : EfTphBaseRecord
+{
+    public string? CustomerName { get; set; }
+}
+
+[TableSet(PartitionKey = nameof(PartitionKey), RowKey = nameof(RowKey))]
+public partial class EfTphOrder : EfTphBaseRecord
+{
+    public double TotalAmount { get; set; }
+}
+
+public sealed class EfTphUnattributedDerived : EfTphBaseRecord
+{
+    public string? Note { get; set; }
+}
+
+public abstract class EfTphAliasedBaseRecord
+{
+    public string TenantId { get; set; } = string.Empty;
+    public string RecordId { get; set; } = string.Empty;
+    public string? CreatedBy { get; set; }
+}
+
+[TableSet(PartitionKey = nameof(TenantId), RowKey = nameof(RecordId))]
+public partial class EfTphAliasedCustomer : EfTphAliasedBaseRecord
+{
+    public string? Name { get; set; }
+}
+
+[TableSet(PartitionKey = nameof(TenantId), RowKey = nameof(RecordId))]
+public partial class EfTphAliasedOrder : EfTphAliasedBaseRecord
+{
+    public double Total { get; set; }
+}
+
+[TableSet(PartitionKey = "OrgId", RowKey = nameof(RecordId))]
+public partial class EfTphConflictingKeyOrder : EfTphAliasedBaseRecord
+{
+    public double Total { get; set; }
+}
+
+[TableDerivedType<EfTphClassAttrCustomer>]
+[TableDerivedType(typeof(EfTphClassAttrOrder), "custom-order")]
+public abstract class EfTphClassAttrBaseRecord
+{
+    public string PartitionKey { get; set; } = string.Empty;
+    public string RowKey { get; set; } = string.Empty;
+}
+
+[TableSet(PartitionKey = nameof(PartitionKey), RowKey = nameof(RowKey))]
+public partial class EfTphClassAttrCustomer : EfTphClassAttrBaseRecord
+{
+    public string? Name { get; set; }
+}
+
+[TableSet(PartitionKey = nameof(PartitionKey), RowKey = nameof(RowKey))]
+public partial class EfTphClassAttrOrder : EfTphClassAttrBaseRecord
+{
+    public double Total { get; set; }
+}
+
+[TableDiscriminator(TableDiscriminatorMode.RowKey)]
+[TableDerivedType<EfTphRowKeyAttrCustomer>("CUST")]
+[TableDerivedType<EfTphRowKeyAttrOrder>("ORD")]
+public abstract class EfTphRowKeyAttrBaseRecord
+{
+    public string TenantId { get; set; } = string.Empty;
+    public string KindKey { get; set; } = string.Empty;
+}
+
+[TableSet(PartitionKey = nameof(TenantId), RowKey = nameof(KindKey))]
+public partial class EfTphRowKeyAttrCustomer : EfTphRowKeyAttrBaseRecord
+{
+    public string? Name { get; set; }
+}
+
+[TableSet(PartitionKey = nameof(TenantId), RowKey = nameof(KindKey))]
+public partial class EfTphRowKeyAttrOrder : EfTphRowKeyAttrBaseRecord
+{
+    public double Total { get; set; }
+}
+
+[TableDiscriminator(TableDiscriminatorMode.PartitionKey)]
+[TableDerivedType<EfTphPartitionKeyAttrCustomer>]
+[TableDerivedType<EfTphPartitionKeyAttrOrder>]
+public abstract class EfTphPartitionKeyAttrBaseRecord
+{
+    public string TenantId { get; set; } = string.Empty;
+    public string RecordId { get; set; } = string.Empty;
+}
+
+[TableSet(PartitionKey = nameof(TenantId), RowKey = nameof(RecordId))]
+public partial class EfTphPartitionKeyAttrCustomer : EfTphPartitionKeyAttrBaseRecord
+{
+    public string? Name { get; set; }
+}
+
+[TableSet(PartitionKey = nameof(TenantId), RowKey = nameof(RecordId))]
+public partial class EfTphPartitionKeyAttrOrder : EfTphPartitionKeyAttrBaseRecord
+{
+    public double Total { get; set; }
+}
+
+[TableDiscriminator("Kind")]
+[TableDerivedType<EfTphCustomColAttrCustomer>("C")]
+[TableDerivedType<EfTphCustomColAttrOrder>("O")]
+public abstract class EfTphCustomColAttrBaseRecord
+{
+    public string PartitionKey { get; set; } = string.Empty;
+    public string RowKey { get; set; } = string.Empty;
+}
+
+[TableSet(PartitionKey = nameof(PartitionKey), RowKey = nameof(RowKey))]
+public partial class EfTphCustomColAttrCustomer : EfTphCustomColAttrBaseRecord
+{
+    public string? Name { get; set; }
+}
+
+[TableSet(PartitionKey = nameof(PartitionKey), RowKey = nameof(RowKey))]
+public partial class EfTphCustomColAttrOrder : EfTphCustomColAttrBaseRecord
+{
+    public double Total { get; set; }
+}
+
+[TableDerivedType<EfStandardEntity>]
+public abstract class EfTphInvalidDerivedAttrBaseRecord
+{
+    public string PartitionKey { get; set; } = string.Empty;
+    public string RowKey { get; set; } = string.Empty;
+}
+
+[TableDerivedType<EfTphSelfDerivedAttrBaseRecord>]
+public abstract class EfTphSelfDerivedAttrBaseRecord
+{
+    public string PartitionKey { get; set; } = string.Empty;
+    public string RowKey { get; set; } = string.Empty;
+}
+
 public class TableStorageModelTests
 {
     private const string DevConnectionString = "UseDevelopmentStorage=true";
@@ -739,5 +885,410 @@ public class TableStorageModelTests
 
         blobEntity.SetStorageKind(null);
         Assert.True(backend.CanHandle(blobEntity));
+    }
+
+    private sealed class TphDefaultDiscriminatorDbContext(DbContextOptions<TphDefaultDiscriminatorDbContext> options) : DbContext(options)
+    {
+        public DbSet<EfTphBaseRecord> SharedRecords => Set<EfTphBaseRecord>();
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<EfTphCustomer>();
+            modelBuilder.Entity<EfTphOrder>();
+        }
+    }
+
+    private sealed class TphCustomShadowDiscriminatorDbContext(DbContextOptions<TphCustomShadowDiscriminatorDbContext> options) : DbContext(options)
+    {
+        public DbSet<EfTphBaseRecord> SharedRecords => Set<EfTphBaseRecord>();
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<EfTphBaseRecord>()
+                .HasDiscriminator<string>("Kind")
+                .HasValue<EfTphCustomer>("C")
+                .HasValue<EfTphOrder>("O");
+        }
+    }
+
+    private sealed class TphPartitionKeyDiscriminatorDbContext(DbContextOptions<TphPartitionKeyDiscriminatorDbContext> options) : DbContext(options)
+    {
+        public DbSet<EfTphBaseRecord> SharedRecords => Set<EfTphBaseRecord>();
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<EfTphBaseRecord>()
+                .HasDiscriminator(x => x.PartitionKey)
+                .HasValue<EfTphCustomer>(nameof(EfTphCustomer))
+                .HasValue<EfTphOrder>(nameof(EfTphOrder));
+        }
+    }
+
+    private sealed class TphInvalidDerivedDbContext(DbContextOptions<TphInvalidDerivedDbContext> options) : DbContext(options)
+    {
+        public DbSet<EfTphBaseRecord> SharedRecords => Set<EfTphBaseRecord>();
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<EfTphCustomer>();
+            modelBuilder.Entity<EfTphUnattributedDerived>();
+        }
+    }
+
+    private sealed class TphAliasedKeysDbContext(DbContextOptions<TphAliasedKeysDbContext> options) : DbContext(options)
+    {
+        public DbSet<EfTphAliasedBaseRecord> AliasedRecords => Set<EfTphAliasedBaseRecord>();
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<EfTphAliasedCustomer>();
+            modelBuilder.Entity<EfTphAliasedOrder>();
+        }
+    }
+
+    private sealed class TphConflictingKeysDbContext(DbContextOptions<TphConflictingKeysDbContext> options) : DbContext(options)
+    {
+        public DbSet<EfTphAliasedBaseRecord> AliasedRecords => Set<EfTphAliasedBaseRecord>();
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<EfTphAliasedCustomer>();
+            modelBuilder.Entity<EfTphConflictingKeyOrder>();
+        }
+    }
+
+    [Fact]
+    public void TphHierarchy_WithAbstractBaseWithoutTableSet_ConfiguresRootKeyDollarTypeDiscriminatorAndSharedTableName()
+    {
+        using TphDefaultDiscriminatorDbContext context = new(CreateOptions<TphDefaultDiscriminatorDbContext>());
+
+        IEntityType baseType = context.Model.FindEntityType(typeof(EfTphBaseRecord))!;
+        IEntityType customerType = context.Model.FindEntityType(typeof(EfTphCustomer))!;
+        IEntityType orderType = context.Model.FindEntityType(typeof(EfTphOrder))!;
+
+        Assert.NotNull(baseType);
+        Assert.NotNull(customerType);
+        Assert.NotNull(orderType);
+
+        Assert.True(baseType.IsTphHierarchy());
+        Assert.True(customerType.IsTphHierarchy());
+        Assert.True(orderType.IsTphHierarchy());
+
+        IKey rootKey = baseType.FindPrimaryKey()!;
+        Assert.NotNull(rootKey);
+        Assert.Equal([ModelInfo.DefaultPartitionKey, ModelInfo.DefaultRowKey], [.. rootKey.Properties.Select(p => p.Name)]);
+
+        IProperty discriminator = baseType.FindDiscriminatorProperty()!;
+        Assert.NotNull(discriminator);
+        Assert.Equal(TableStorageAnnotationNames.DefaultDiscriminatorPropertyName, discriminator.Name);
+        Assert.Equal(typeof(string), discriminator.ClrType);
+        Assert.Null(baseType.FindProperty("Discriminator"));
+
+        Assert.Equal(nameof(EfTphCustomer), customerType.GetDiscriminatorValue());
+        Assert.Equal(nameof(EfTphOrder), orderType.GetDiscriminatorValue());
+
+        Assert.Equal(nameof(TphDefaultDiscriminatorDbContext.SharedRecords), baseType.GetTableName());
+        Assert.Equal(baseType.GetTableName(), customerType.GetTableName());
+        Assert.Equal(baseType.GetTableName(), orderType.GetTableName());
+        Assert.Equal(TableStorageAnnotationNames.TableKind, baseType.GetStorageKind());
+        Assert.Equal(TableStorageAnnotationNames.TableKind, customerType.GetStorageKind());
+        Assert.Equal(TableStorageAnnotationNames.TableKind, orderType.GetStorageKind());
+
+        IProperty customerEtag = customerType.FindProperty(nameof(ITableEntity.ETag))!;
+        Assert.NotNull(customerEtag);
+        Assert.True(customerEtag.IsConcurrencyToken);
+        Assert.Equal(ValueGenerated.OnAddOrUpdate, customerEtag.ValueGenerated);
+
+        IProperty customerTimestamp = customerType.FindProperty(nameof(ITableEntity.Timestamp))!;
+        Assert.NotNull(customerTimestamp);
+        Assert.Equal(ValueGenerated.OnAddOrUpdate, customerTimestamp.ValueGenerated);
+
+        IProperty orderEtag = orderType.FindProperty(nameof(ITableEntity.ETag))!;
+        Assert.NotNull(orderEtag);
+        Assert.True(orderEtag.IsConcurrencyToken);
+        Assert.Equal(ValueGenerated.OnAddOrUpdate, orderEtag.ValueGenerated);
+
+        IProperty orderTimestamp = orderType.FindProperty(nameof(ITableEntity.Timestamp))!;
+        Assert.NotNull(orderTimestamp);
+        Assert.Equal(ValueGenerated.OnAddOrUpdate, orderTimestamp.ValueGenerated);
+
+        Assert.Null(customerType.FindProperty(nameof(IDictionary<string, object>.Keys)));
+        Assert.Null(customerType.FindProperty(nameof(IDictionary<string, object>.Values)));
+        Assert.Null(customerType.FindProperty(nameof(ICollection<KeyValuePair<string, object>>.Count)));
+        Assert.Null(customerType.FindProperty(nameof(ICollection<KeyValuePair<string, object>>.IsReadOnly)));
+    }
+
+    [Fact]
+    public void TphHierarchy_WithExplicitShadowDiscriminator_OverridesDefaultDollarType()
+    {
+        using TphCustomShadowDiscriminatorDbContext context = new(CreateOptions<TphCustomShadowDiscriminatorDbContext>());
+
+        IEntityType baseType = context.Model.FindEntityType(typeof(EfTphBaseRecord))!;
+        IEntityType customerType = context.Model.FindEntityType(typeof(EfTphCustomer))!;
+        IEntityType orderType = context.Model.FindEntityType(typeof(EfTphOrder))!;
+
+        IProperty discriminator = baseType.FindDiscriminatorProperty()!;
+        Assert.NotNull(discriminator);
+        Assert.Equal("Kind", discriminator.Name);
+        Assert.Null(baseType.FindProperty(TableStorageAnnotationNames.DefaultDiscriminatorPropertyName));
+        Assert.Null(baseType.FindProperty("Discriminator"));
+
+        Assert.Equal("C", customerType.GetDiscriminatorValue());
+        Assert.Equal("O", orderType.GetDiscriminatorValue());
+    }
+
+    [Fact]
+    public void TphHierarchy_WithPartitionKeyDiscriminator_OverridesDefaultDollarType()
+    {
+        using TphPartitionKeyDiscriminatorDbContext context = new(CreateOptions<TphPartitionKeyDiscriminatorDbContext>());
+
+        IEntityType baseType = context.Model.FindEntityType(typeof(EfTphBaseRecord))!;
+        IEntityType customerType = context.Model.FindEntityType(typeof(EfTphCustomer))!;
+        IEntityType orderType = context.Model.FindEntityType(typeof(EfTphOrder))!;
+
+        IProperty discriminator = baseType.FindDiscriminatorProperty()!;
+        Assert.NotNull(discriminator);
+        Assert.Equal(ModelInfo.DefaultPartitionKey, discriminator.Name);
+        Assert.False(discriminator.IsShadowProperty());
+        Assert.Null(baseType.FindProperty(TableStorageAnnotationNames.DefaultDiscriminatorPropertyName));
+
+        Assert.Equal(nameof(EfTphCustomer), customerType.GetDiscriminatorValue());
+        Assert.Equal(nameof(EfTphOrder), orderType.GetDiscriminatorValue());
+    }
+
+    [Fact]
+    public void TphHierarchy_WithConcreteDerivedTypeWithoutTableSet_FailsModelValidation()
+    {
+        using TphInvalidDerivedDbContext context = new(CreateOptions<TphInvalidDerivedDbContext>());
+
+        InvalidOperationException exception = Assert.Throws<InvalidOperationException>(() => _ = context.Model);
+        Assert.Contains("[TableSet]", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TphHierarchy_WithAliasedKeys_ConfiguresRootCompositePrimaryKey()
+    {
+        using TphAliasedKeysDbContext context = new(CreateOptions<TphAliasedKeysDbContext>());
+
+        IEntityType baseType = context.Model.FindEntityType(typeof(EfTphAliasedBaseRecord))!;
+        IEntityType customerType = context.Model.FindEntityType(typeof(EfTphAliasedCustomer))!;
+        IEntityType orderType = context.Model.FindEntityType(typeof(EfTphAliasedOrder))!;
+
+        Assert.Equal(nameof(EfTphAliasedBaseRecord.TenantId), baseType.GetPartitionKeyPropertyName());
+        Assert.Equal(nameof(EfTphAliasedBaseRecord.RecordId), baseType.GetRowKeyPropertyName());
+        Assert.Equal(nameof(EfTphAliasedBaseRecord.TenantId), customerType.GetPartitionKeyPropertyName());
+        Assert.Equal(nameof(EfTphAliasedBaseRecord.RecordId), orderType.GetRowKeyPropertyName());
+
+        IKey rootKey = baseType.FindPrimaryKey()!;
+        Assert.NotNull(rootKey);
+        Assert.Equal(
+            [nameof(EfTphAliasedBaseRecord.TenantId), nameof(EfTphAliasedBaseRecord.RecordId)],
+            [.. rootKey.Properties.Select(p => p.Name)]);
+
+        Assert.Null(baseType.FindProperty(ModelInfo.DefaultPartitionKey));
+        Assert.Null(baseType.FindProperty(ModelInfo.DefaultRowKey));
+        Assert.Null(customerType.FindProperty(ModelInfo.DefaultPartitionKey));
+        Assert.Null(customerType.FindProperty(ModelInfo.DefaultRowKey));
+
+        IProperty discriminator = baseType.FindDiscriminatorProperty()!;
+        Assert.Equal(TableStorageAnnotationNames.DefaultDiscriminatorPropertyName, discriminator.Name);
+        Assert.Equal(nameof(EfTphAliasedCustomer), customerType.GetDiscriminatorValue());
+        Assert.Equal(nameof(EfTphAliasedOrder), orderType.GetDiscriminatorValue());
+        Assert.Equal(nameof(TphAliasedKeysDbContext.AliasedRecords), customerType.GetTableName());
+    }
+
+    [Fact]
+    public void TphHierarchy_WithDisagreeingDerivedKeyAliases_FailsModelValidation()
+    {
+        using TphConflictingKeysDbContext context = new(CreateOptions<TphConflictingKeysDbContext>());
+
+        InvalidOperationException exception = Assert.Throws<InvalidOperationException>(() => _ = context.Model);
+        Assert.Contains("PartitionKey", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void StandaloneEntity_IsTphHierarchy_ReturnsFalse()
+    {
+        using StandardTestDbContext context = new(CreateOptions<StandardTestDbContext>());
+        IEntityType entityType = context.Model.FindEntityType(typeof(EfStandardEntity))!;
+
+        Assert.False(entityType.IsTphHierarchy());
+    }
+
+    private sealed class TphClassAttributesDbContext(DbContextOptions<TphClassAttributesDbContext> options) : DbContext(options)
+    {
+        public DbSet<EfTphClassAttrBaseRecord> ClassRecords => Set<EfTphClassAttrBaseRecord>();
+        public DbSet<EfTphRowKeyAttrBaseRecord> RowKeyRecords => Set<EfTphRowKeyAttrBaseRecord>();
+        public DbSet<EfTphPartitionKeyAttrBaseRecord> PartitionKeyRecords => Set<EfTphPartitionKeyAttrBaseRecord>();
+        public DbSet<EfTphCustomColAttrBaseRecord> CustomColRecords => Set<EfTphCustomColAttrBaseRecord>();
+    }
+
+    private sealed class TphDbSetAttributesDbContext(DbContextOptions<TphDbSetAttributesDbContext> options) : DbContext(options)
+    {
+        [TableDiscriminator(TableDiscriminatorMode.DollarType)]
+        [TableDerivedType<EfTphCustomer>]
+        [TableDerivedType(typeof(EfTphOrder), "dbset-order")]
+        public DbSet<EfTphBaseRecord> DollarTypeRecords => Set<EfTphBaseRecord>();
+
+        [TableDiscriminator("DbSetKind")]
+        [TableDerivedType<EfTphCustomColAttrCustomer>("PropC")]
+        public DbSet<EfTphCustomColAttrBaseRecord> OverriddenRecords => Set<EfTphCustomColAttrBaseRecord>();
+
+        [TableDiscriminator(TableDiscriminatorMode.RowKey)]
+        [TableDerivedType<EfTphAliasedCustomer>("CUST")]
+        [TableDerivedType<EfTphAliasedOrder>("ORD")]
+        public DbSet<EfTphAliasedBaseRecord> AliasedRowKeyRecords => Set<EfTphAliasedBaseRecord>();
+    }
+
+    private sealed class TphFluentOverridesAttributesDbContext(DbContextOptions<TphFluentOverridesAttributesDbContext> options) : DbContext(options)
+    {
+        [TableDiscriminator("PropKind")]
+        [TableDerivedType<EfTphCustomColAttrCustomer>("PropC")]
+        [TableDerivedType<EfTphCustomColAttrOrder>("PropO")]
+        public DbSet<EfTphCustomColAttrBaseRecord> Records => Set<EfTphCustomColAttrBaseRecord>();
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<EfTphCustomColAttrBaseRecord>()
+                .HasDiscriminator<string>("FluentKind")
+                .HasValue<EfTphCustomColAttrCustomer>("FluentC");
+        }
+    }
+
+    private sealed class TphInvalidClassDerivedAttrDbContext(DbContextOptions<TphInvalidClassDerivedAttrDbContext> options) : DbContext(options)
+    {
+        public DbSet<EfTphInvalidDerivedAttrBaseRecord> Records => Set<EfTphInvalidDerivedAttrBaseRecord>();
+    }
+
+    private sealed class TphSelfDerivedAttrDbContext(DbContextOptions<TphSelfDerivedAttrDbContext> options) : DbContext(options)
+    {
+        public DbSet<EfTphSelfDerivedAttrBaseRecord> Records => Set<EfTphSelfDerivedAttrBaseRecord>();
+    }
+
+    private sealed class TphInvalidDbSetDerivedAttrDbContext(DbContextOptions<TphInvalidDbSetDerivedAttrDbContext> options) : DbContext(options)
+    {
+        [TableDerivedType<EfStandardEntity>]
+        public DbSet<EfTphBaseRecord> Records => Set<EfTphBaseRecord>();
+    }
+
+    [Fact]
+    public void TphClassAttributes_WithoutOnModelCreating_ConfigureDerivedTypesAndDiscriminatorModes()
+    {
+        using TphClassAttributesDbContext context = new(CreateOptions<TphClassAttributesDbContext>());
+
+        IEntityType classBase = context.Model.FindEntityType(typeof(EfTphClassAttrBaseRecord))!;
+        IEntityType classCustomer = context.Model.FindEntityType(typeof(EfTphClassAttrCustomer))!;
+        IEntityType classOrder = context.Model.FindEntityType(typeof(EfTphClassAttrOrder))!;
+        Assert.NotNull(classCustomer);
+        Assert.NotNull(classOrder);
+        Assert.Equal(TableStorageAnnotationNames.DefaultDiscriminatorPropertyName, classBase.FindDiscriminatorProperty()!.Name);
+        Assert.Null(classBase.FindProperty("Discriminator"));
+        Assert.Equal(nameof(EfTphClassAttrCustomer), classCustomer.GetDiscriminatorValue());
+        Assert.Equal("custom-order", classOrder.GetDiscriminatorValue());
+
+        IEntityType rkBase = context.Model.FindEntityType(typeof(EfTphRowKeyAttrBaseRecord))!;
+        IEntityType rkCustomer = context.Model.FindEntityType(typeof(EfTphRowKeyAttrCustomer))!;
+        IEntityType rkOrder = context.Model.FindEntityType(typeof(EfTphRowKeyAttrOrder))!;
+        IProperty rkDiscriminator = rkBase.FindDiscriminatorProperty()!;
+        Assert.Equal(nameof(EfTphRowKeyAttrBaseRecord.KindKey), rkDiscriminator.Name);
+        Assert.False(rkDiscriminator.IsShadowProperty());
+        Assert.Null(rkBase.FindProperty("Discriminator"));
+        Assert.Null(rkBase.FindProperty(TableStorageAnnotationNames.DefaultDiscriminatorPropertyName));
+        Assert.Equal("CUST", rkCustomer.GetDiscriminatorValue());
+        Assert.Equal("ORD", rkOrder.GetDiscriminatorValue());
+
+        IEntityType pkBase = context.Model.FindEntityType(typeof(EfTphPartitionKeyAttrBaseRecord))!;
+        IEntityType pkCustomer = context.Model.FindEntityType(typeof(EfTphPartitionKeyAttrCustomer))!;
+        IEntityType pkOrder = context.Model.FindEntityType(typeof(EfTphPartitionKeyAttrOrder))!;
+        IProperty pkDiscriminator = pkBase.FindDiscriminatorProperty()!;
+        Assert.Equal(nameof(EfTphPartitionKeyAttrBaseRecord.TenantId), pkDiscriminator.Name);
+        Assert.False(pkDiscriminator.IsShadowProperty());
+        Assert.Null(pkBase.FindProperty("Discriminator"));
+        Assert.Equal(nameof(EfTphPartitionKeyAttrCustomer), pkCustomer.GetDiscriminatorValue());
+        Assert.Equal(nameof(EfTphPartitionKeyAttrOrder), pkOrder.GetDiscriminatorValue());
+
+        IEntityType customBase = context.Model.FindEntityType(typeof(EfTphCustomColAttrBaseRecord))!;
+        IEntityType customCustomer = context.Model.FindEntityType(typeof(EfTphCustomColAttrCustomer))!;
+        IEntityType customOrder = context.Model.FindEntityType(typeof(EfTphCustomColAttrOrder))!;
+        IProperty customDiscriminator = customBase.FindDiscriminatorProperty()!;
+        Assert.Equal("Kind", customDiscriminator.Name);
+        Assert.True(customDiscriminator.IsShadowProperty());
+        Assert.Equal(typeof(string), customDiscriminator.ClrType);
+        Assert.Null(customBase.FindProperty("Discriminator"));
+        Assert.Equal("C", customCustomer.GetDiscriminatorValue());
+        Assert.Equal("O", customOrder.GetDiscriminatorValue());
+    }
+
+    [Fact]
+    public void TphDbSetAttributes_WithoutOnModelCreating_ConfigureAndOverrideClassAttributes()
+    {
+        using TphDbSetAttributesDbContext context = new(CreateOptions<TphDbSetAttributesDbContext>());
+
+        IEntityType dollarBase = context.Model.FindEntityType(typeof(EfTphBaseRecord))!;
+        IEntityType dollarCustomer = context.Model.FindEntityType(typeof(EfTphCustomer))!;
+        IEntityType dollarOrder = context.Model.FindEntityType(typeof(EfTphOrder))!;
+        Assert.Equal(TableStorageAnnotationNames.DefaultDiscriminatorPropertyName, dollarBase.FindDiscriminatorProperty()!.Name);
+        Assert.Null(dollarBase.FindProperty("Discriminator"));
+        Assert.Equal(nameof(EfTphCustomer), dollarCustomer.GetDiscriminatorValue());
+        Assert.Equal("dbset-order", dollarOrder.GetDiscriminatorValue());
+
+        IEntityType overriddenBase = context.Model.FindEntityType(typeof(EfTphCustomColAttrBaseRecord))!;
+        IEntityType overriddenCustomer = context.Model.FindEntityType(typeof(EfTphCustomColAttrCustomer))!;
+        IEntityType overriddenOrder = context.Model.FindEntityType(typeof(EfTphCustomColAttrOrder))!;
+        Assert.Equal("DbSetKind", overriddenBase.FindDiscriminatorProperty()!.Name);
+        Assert.Null(overriddenBase.FindProperty("Kind"));
+        Assert.Null(overriddenBase.FindProperty("Discriminator"));
+        Assert.Equal("PropC", overriddenCustomer.GetDiscriminatorValue());
+        Assert.Equal("O", overriddenOrder.GetDiscriminatorValue());
+
+        IEntityType aliasedBase = context.Model.FindEntityType(typeof(EfTphAliasedBaseRecord))!;
+        IEntityType aliasedCustomer = context.Model.FindEntityType(typeof(EfTphAliasedCustomer))!;
+        IEntityType aliasedOrder = context.Model.FindEntityType(typeof(EfTphAliasedOrder))!;
+        Assert.Equal(nameof(EfTphAliasedBaseRecord.RecordId), aliasedBase.FindDiscriminatorProperty()!.Name);
+        Assert.Equal("CUST", aliasedCustomer.GetDiscriminatorValue());
+        Assert.Equal("ORD", aliasedOrder.GetDiscriminatorValue());
+    }
+
+    [Fact]
+    public void TphFluentApi_OverridesDiscriminatorAndValueAttributes()
+    {
+        using TphFluentOverridesAttributesDbContext context = new(CreateOptions<TphFluentOverridesAttributesDbContext>());
+
+        IEntityType baseType = context.Model.FindEntityType(typeof(EfTphCustomColAttrBaseRecord))!;
+        IEntityType customerType = context.Model.FindEntityType(typeof(EfTphCustomColAttrCustomer))!;
+        IEntityType orderType = context.Model.FindEntityType(typeof(EfTphCustomColAttrOrder))!;
+
+        IProperty discriminator = baseType.FindDiscriminatorProperty()!;
+        Assert.Equal("FluentKind", discriminator.Name);
+        Assert.Null(baseType.FindProperty("PropKind"));
+        Assert.Null(baseType.FindProperty("Kind"));
+        Assert.Null(baseType.FindProperty("Discriminator"));
+
+        Assert.Equal("FluentC", customerType.GetDiscriminatorValue());
+        Assert.Equal("PropO", orderType.GetDiscriminatorValue());
+    }
+
+    [Fact]
+    public void TableDerivedTypeAttribute_WithNonDerivedOrSelfType_ThrowsInvalidOperationException()
+    {
+        using TphInvalidClassDerivedAttrDbContext invalidClassContext = new(CreateOptions<TphInvalidClassDerivedAttrDbContext>());
+        InvalidOperationException classEx = Assert.Throws<InvalidOperationException>(() => _ = invalidClassContext.Model);
+        Assert.Contains("[TableDerivedType]", classEx.Message, StringComparison.Ordinal);
+
+        using TphSelfDerivedAttrDbContext selfContext = new(CreateOptions<TphSelfDerivedAttrDbContext>());
+        InvalidOperationException selfEx = Assert.Throws<InvalidOperationException>(() => _ = selfContext.Model);
+        Assert.Contains("[TableDerivedType]", selfEx.Message, StringComparison.Ordinal);
+
+        using TphInvalidDbSetDerivedAttrDbContext invalidDbSetContext = new(CreateOptions<TphInvalidDbSetDerivedAttrDbContext>());
+        InvalidOperationException dbSetEx = Assert.Throws<InvalidOperationException>(() => _ = invalidDbSetContext.Model);
+        Assert.Contains("[TableDerivedType]", dbSetEx.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TphAttributeConstructors_ValidateArguments()
+    {
+        Assert.Throws<ArgumentException>(() => new TableDiscriminatorAttribute("   "));
+        Assert.Throws<ArgumentNullException>(() => new TableDiscriminatorAttribute((string)null!));
+        Assert.Throws<ArgumentNullException>(() => new TableDerivedTypeAttribute(null!));
     }
 }

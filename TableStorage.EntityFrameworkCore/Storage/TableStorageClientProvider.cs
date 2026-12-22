@@ -90,6 +90,20 @@ public sealed class TableStorageClientProvider
             ?? throw new InvalidOperationException(
                 "No Azure Table Storage TableServiceClient is configured. Configure a connection string or TableServiceClient using UseTableStorage(...), or register a TableServiceClient in the application service provider.");
 
+    internal Task<TableClient> GetTableClientAsync(string tableName)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(tableName);
+
+        return _factory.Value.GetClient(tableName);
+    }
+
+    internal TableClient GetTableClientSync(string tableName)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(tableName);
+
+        return _factory.Value.GetClientSync(tableName);
+    }
+
     internal ITableSetAccessor GetTableSetAccessor(IReadOnlyEntityType entityType)
     {
         ArgumentNullException.ThrowIfNull(entityType);

@@ -16,6 +16,7 @@ public enum TableStorageTerminalOperator
 public sealed class TableStorageQueryExpression : Expression, IPrintableExpression
 {
     private static readonly MethodInfo s_mathMinMethod = typeof(Math).GetMethod(nameof(Math.Min), [typeof(int), typeof(int)])!;
+    private Type _type;
 
     public TableStorageQueryExpression(IEntityType entityType)
     {
@@ -23,7 +24,7 @@ public sealed class TableStorageQueryExpression : Expression, IPrintableExpressi
 
         EntityType = entityType;
         EntityParameter = Parameter(entityType.ClrType, "e");
-        Type = typeof(IEnumerable<>).MakeGenericType(entityType.ClrType);
+        _type = typeof(IEnumerable<>).MakeGenericType(entityType.ClrType);
     }
 
     private TableStorageQueryExpression(
@@ -36,16 +37,16 @@ public sealed class TableStorageQueryExpression : Expression, IPrintableExpressi
     {
         EntityType = entityType;
         EntityParameter = entityParameter;
-        Type = typeof(IEnumerable<>).MakeGenericType(entityType.ClrType);
+        _type = typeof(IEnumerable<>).MakeGenericType(entityType.ClrType);
         Predicate = predicate;
         Limit = limit;
         SelectedColumns = selectedColumns;
         TerminalOperator = terminalOperator;
     }
 
-    public IEntityType EntityType { get; }
+    public IEntityType EntityType { get; private set; }
 
-    public ParameterExpression EntityParameter { get; }
+    public ParameterExpression EntityParameter { get; private set; }
 
     public LambdaExpression? Predicate { get; private set; }
 
@@ -57,7 +58,30 @@ public sealed class TableStorageQueryExpression : Expression, IPrintableExpressi
 
     public override ExpressionType NodeType => ExpressionType.Extension;
 
-    public override Type Type { get; }
+    public override Type Type => _type;
+
+    public void ApplyOfType(IEntityType derivedEntityType)
+    {
+        ArgumentNullException.ThrowIfNull(derivedEntityType);
+
+        if (ReferenceEquals(EntityType, derivedEntityType))
+        {
+            return;
+        }
+
+        ParameterExpression oldParameter = EntityParameter;
+        ParameterExpression newParameter = Parameter(derivedEntityType.ClrType, oldParameter.Name);
+
+        EntityType = derivedEntityType;
+        EntityParameter = newParameter;
+        _type = typeof(IEnumerable<>).MakeGenericType(derivedEntityType.ClrType);
+
+        if (Predicate is not null)
+        {
+            Expression body = ReplacingExpressionVisitor.Replace(oldParameter, newParameter, Predicate.Body);
+            Predicate = Lambda(body, newParameter);
+        }
+    }
 
     public void ApplyPredicate(LambdaExpression predicate)
     {

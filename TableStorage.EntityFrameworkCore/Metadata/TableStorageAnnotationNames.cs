@@ -14,4 +14,6 @@ public static class TableStorageAnnotationNames
     public const string TableKind = "Table";
     public const string BlobKind = "Blob";
     public const string AppendBlobKind = "AppendBlob";
+
+    public const string DefaultDiscriminatorPropertyName = "$type";
 }

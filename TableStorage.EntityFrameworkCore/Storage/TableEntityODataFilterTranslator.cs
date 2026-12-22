@@ -27,6 +27,52 @@ internal static class TableEntityODataFilterTranslator
         return builder.ToString();
     }
 
+    public static string? BuildDiscriminatorFilter(IReadOnlyEntityType entityType, out bool hasConcreteTypes)
+    {
+        ArgumentNullException.ThrowIfNull(entityType);
+
+        if (entityType.BaseType is null)
+        {
+            hasConcreteTypes = true;
+            return null;
+        }
+
+        List<IReadOnlyEntityType> concreteTypes = [];
+        foreach (IReadOnlyEntityType candidate in entityType.GetDerivedTypesInclusive())
+        {
+            if (!candidate.IsAbstract())
+            {
+                concreteTypes.Add(candidate);
+            }
+        }
+
+        hasConcreteTypes = concreteTypes.Count > 0;
+        if (!hasConcreteTypes)
+        {
+            return null;
+        }
+
+        StringBuilder builder = new();
+        return TryAppendDiscriminatorFilter(entityType, concreteTypes, builder)
+            ? builder.ToString()
+            : null;
+    }
+
+    public static string? CombineFilters(string? first, string? second)
+    {
+        if (string.IsNullOrEmpty(first))
+        {
+            return string.IsNullOrEmpty(second) ? null : second;
+        }
+
+        if (string.IsNullOrEmpty(second))
+        {
+            return first;
+        }
+
+        return $"({first}) and ({second})";
+    }
+
     private static void TranslateExpression(
         Expression expression,
         ParameterExpression parameter,
@@ -70,6 +116,11 @@ internal static class TableEntityODataFilterTranslator
                 return;
 
             case BinaryExpression binary when TryGetComparisonOperator(binary.NodeType, out string? op):
+                if (TryTranslateTypeAsNullCheck(binary, parameter, entityType, builder))
+                {
+                    return;
+                }
+
                 if (TryTranslateStringCompare(binary, op, parameter, entityType, pkPropName, rkPropName, builder))
                 {
                     return;
@@ -105,6 +156,11 @@ internal static class TableEntityODataFilterTranslator
                 AppendODataLiteral(ConvertForProvider(true, boolProp), builder);
                 return;
 
+            case TypeBinaryExpression { NodeType: ExpressionType.TypeIs } typeIs
+                when UnwrapConvert(typeIs.Expression) == parameter:
+                TranslateTypeIs(typeIs.TypeOperand, entityType, builder);
+                return;
+
             case ConstantExpression { Value: bool boolConst }:
                 builder.Append(boolConst ? "true" : "false");
                 return;
@@ -112,6 +168,143 @@ internal static class TableEntityODataFilterTranslator
             default:
                 throw new NotSupportedException($"The expression '{expression}' cannot be translated to an Azure Table Storage OData filter.");
         }
+    }
+
+    private static bool TryTranslateTypeAsNullCheck(
+        BinaryExpression binary,
+        ParameterExpression parameter,
+        IReadOnlyEntityType entityType,
+        StringBuilder builder)
+    {
+        if (binary.NodeType is not (ExpressionType.Equal or ExpressionType.NotEqual))
+        {
+            return false;
+        }
+
+        Type? targetType = null;
+        if (binary.Left is UnaryExpression { NodeType: ExpressionType.TypeAs } leftTypeAs
+            && UnwrapConvert(leftTypeAs.Operand) == parameter
+            && TryEvaluateValue(binary.Right, out object? rightVal)
+            && rightVal is null)
+        {
+            targetType = leftTypeAs.Type;
+        }
+        else if (binary.Right is UnaryExpression { NodeType: ExpressionType.TypeAs } rightTypeAs
+            && UnwrapConvert(rightTypeAs.Operand) == parameter
+            && TryEvaluateValue(binary.Left, out object? leftVal)
+            && leftVal is null)
+        {
+            targetType = rightTypeAs.Type;
+        }
+
+        if (targetType is null)
+        {
+            return false;
+        }
+
+        if (binary.NodeType == ExpressionType.Equal)
+        {
+            builder.Append("not (");
+            TranslateTypeIs(targetType, entityType, builder);
+            builder.Append(')');
+        }
+        else
+        {
+            TranslateTypeIs(targetType, entityType, builder);
+        }
+
+        return true;
+    }
+
+    private static void TranslateTypeIs(
+        Type targetType,
+        IReadOnlyEntityType entityType,
+        StringBuilder builder)
+    {
+        if (!entityType.IsTphHierarchy())
+        {
+            if (targetType.IsAssignableFrom(entityType.ClrType))
+            {
+                builder.Append("true");
+            }
+            else
+            {
+                builder.Append("(PartitionKey eq '' and PartitionKey ne '')");
+            }
+
+            return;
+        }
+
+        List<IReadOnlyEntityType> matchingTypes = [];
+        foreach (IReadOnlyEntityType candidate in entityType.GetDerivedTypesInclusive())
+        {
+            if (!candidate.IsAbstract() && targetType.IsAssignableFrom(candidate.ClrType))
+            {
+                matchingTypes.Add(candidate);
+            }
+        }
+
+        if (matchingTypes.Count == 0 || !TryAppendDiscriminatorFilter(entityType, matchingTypes, builder))
+        {
+            builder.Append("(PartitionKey eq '' and PartitionKey ne '')");
+        }
+    }
+
+    private static bool TryAppendDiscriminatorFilter(
+        IReadOnlyEntityType entityType,
+        IReadOnlyList<IReadOnlyEntityType> concreteTypes,
+        StringBuilder builder)
+    {
+        IReadOnlyProperty? discriminatorProperty = entityType.FindDiscriminatorProperty();
+        if (discriminatorProperty is null)
+        {
+            return false;
+        }
+
+        string pkPropName = entityType.GetPartitionKeyPropertyName();
+        string rkPropName = entityType.GetRowKeyPropertyName();
+        string discriminatorColumn = GetDiscriminatorColumnName(discriminatorProperty.Name, pkPropName, rkPropName);
+
+        if (concreteTypes.Count == 1)
+        {
+            builder.Append(discriminatorColumn);
+            builder.Append(" eq ");
+            AppendODataLiteral(ConvertForProvider(concreteTypes[0].GetDiscriminatorValue(), discriminatorProperty), builder);
+            return true;
+        }
+
+        builder.Append('(');
+        for (int i = 0; i < concreteTypes.Count; i++)
+        {
+            if (i > 0)
+            {
+                builder.Append(" or ");
+            }
+
+            builder.Append(discriminatorColumn);
+            builder.Append(" eq ");
+            AppendODataLiteral(ConvertForProvider(concreteTypes[i].GetDiscriminatorValue(), discriminatorProperty), builder);
+        }
+
+        builder.Append(')');
+        return true;
+    }
+
+    private static string GetDiscriminatorColumnName(string propertyName, string pkPropName, string rkPropName)
+    {
+        if (string.Equals(propertyName, pkPropName, StringComparison.Ordinal)
+            || string.Equals(propertyName, nameof(ITableEntity.PartitionKey), StringComparison.Ordinal))
+        {
+            return nameof(ITableEntity.PartitionKey);
+        }
+
+        if (string.Equals(propertyName, rkPropName, StringComparison.Ordinal)
+            || string.Equals(propertyName, nameof(ITableEntity.RowKey), StringComparison.Ordinal))
+        {
+            return nameof(ITableEntity.RowKey);
+        }
+
+        return propertyName;
     }
 
     private static bool TryTranslateStringCompare(
@@ -199,10 +392,21 @@ internal static class TableEntityODataFilterTranslator
         out IReadOnlyProperty? property)
     {
         Expression unwrapped = UnwrapConvert(expression);
-        if (unwrapped is MemberExpression member && UnwrapConvert(member.Expression!) == parameter)
+        if (unwrapped is MemberExpression { Expression: not null } member && UnwrapConvert(member.Expression) == parameter)
         {
             string name = member.Member.Name;
             property = entityType.FindProperty(name);
+            if (property is null && member.Member.DeclaringType is { } declaringType)
+            {
+                foreach (IReadOnlyEntityType derivedType in entityType.GetDerivedTypes())
+                {
+                    if (derivedType.ClrType == declaringType)
+                    {
+                        property = derivedType.FindProperty(name);
+                        break;
+                    }
+                }
+            }
 
             if (string.Equals(name, pkPropName, StringComparison.Ordinal))
             {
@@ -230,7 +434,7 @@ internal static class TableEntityODataFilterTranslator
 
     private static Expression UnwrapConvert(Expression expression)
     {
-        while (expression is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } unary)
+        while (expression is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked or ExpressionType.TypeAs } unary)
         {
             expression = unary.Operand;
         }

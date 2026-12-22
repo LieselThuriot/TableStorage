@@ -75,6 +75,7 @@ public sealed class TableStorageQueryableMethodTranslatingExpressionVisitor : Qu
 
         if (analyzer.CanOptimize && analyzer.Columns.Count > 0)
         {
+            analyzer.EnsureDiscriminatorColumn();
             queryExpression.ApplySelectedColumns(analyzer.Columns);
         }
         else
@@ -279,7 +280,36 @@ public sealed class TableStorageQueryableMethodTranslatingExpressionVisitor : Qu
         => ThrowUnsupported("Min");
 
     protected override ShapedQueryExpression? TranslateOfType(ShapedQueryExpression source, Type resultType)
-        => ThrowUnsupported("OfType");
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(resultType);
+
+        if (source.ShaperExpression is not StructuralTypeShaperExpression shaper
+            || shaper.StructuralType is not IEntityType sourceEntityType)
+        {
+            return ThrowUnsupported("OfType");
+        }
+
+        if (resultType.IsAssignableFrom(sourceEntityType.ClrType))
+        {
+            Expression updatedShaper = shaper.Type == resultType
+                ? shaper
+                : Expression.Convert(shaper, resultType);
+            return source.UpdateShaperExpression(updatedShaper);
+        }
+
+        TableStorageQueryExpression queryExpression = (TableStorageQueryExpression)source.QueryExpression;
+
+        IEntityType derivedEntityType = queryExpression.EntityType
+            .GetDerivedTypesInclusive()
+            .FirstOrDefault(t => t.ClrType == resultType)
+            ?? throw new InvalidOperationException(
+                $"The type '{resultType.Name}' is not part of the entity hierarchy rooted at '{queryExpression.EntityType.GetRootType().DisplayName()}'.");
+
+        queryExpression.ApplyOfType(derivedEntityType);
+        StructuralTypeShaperExpression derivedShaper = new(derivedEntityType, queryExpression.EntityParameter, nullable: false);
+        return source.UpdateShaperExpression(derivedShaper);
+    }
 
     protected override ShapedQueryExpression? TranslateOrderBy(ShapedQueryExpression source, LambdaExpression keySelector, bool ascending)
         => ThrowUnsupported(ascending ? "OrderBy" : "OrderByDescending");
@@ -432,6 +462,36 @@ public sealed class TableStorageQueryableMethodTranslatingExpressionVisitor : Qu
         public bool CanOptimize { get; private set; } = true;
 
         public HashSet<string> Columns { get; } = [with(StringComparer.Ordinal)];
+
+        public void EnsureDiscriminatorColumn()
+        {
+            if (!CanOptimize || !entityType.IsTphHierarchy())
+            {
+                return;
+            }
+
+            IReadOnlyProperty? discriminatorProperty = entityType.FindDiscriminatorProperty();
+            if (discriminatorProperty is null)
+            {
+                return;
+            }
+
+            string discriminatorName = discriminatorProperty.Name;
+            if (string.Equals(discriminatorName, _pkPropName, StringComparison.Ordinal)
+                || string.Equals(discriminatorName, nameof(ITableEntity.PartitionKey), StringComparison.Ordinal))
+            {
+                Columns.Add(nameof(ITableEntity.PartitionKey));
+            }
+            else if (string.Equals(discriminatorName, _rkPropName, StringComparison.Ordinal)
+                || string.Equals(discriminatorName, nameof(ITableEntity.RowKey), StringComparison.Ordinal))
+            {
+                Columns.Add(nameof(ITableEntity.RowKey));
+            }
+            else
+            {
+                Columns.Add(discriminatorName);
+            }
+        }
 
         protected override Expression VisitExtension(Expression node)
         {

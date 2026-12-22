@@ -298,16 +298,17 @@ public sealed class TableStorageBackend(TableStorageClientProvider clientProvide
         ArgumentNullException.ThrowIfNull(partitionKey);
         ArgumentNullException.ThrowIfNull(rowKey);
 
-        ITableSetQueryAccessor<TEntity> accessor = (ITableSetQueryAccessor<TEntity>)clientProvider.GetTableSetAccessor(entityType);
-
-        if (!HasValueConverters(entityType))
+        bool isTph = entityType.IsTphHierarchy();
+        if (!isTph && !HasValueConverters(entityType))
         {
+            ITableSetQueryAccessor<TEntity> accessor = (ITableSetQueryAccessor<TEntity>)clientProvider.GetTableSetAccessor(entityType);
             return await accessor.GetEntityOrDefaultAsync(partitionKey, rowKey, select, cancellationToken);
         }
 
-        TableClient client = await accessor.GetClientAsync();
-        NullableResponse<TableEntity> response = await client.GetEntityIfExistsAsync<TableEntity>(partitionKey, rowKey, select, cancellationToken);
-        return response.HasValue ? MaterializeFromTableEntity<TEntity>(entityType, response.Value!) : null;
+        TableClient client = await clientProvider.GetTableClientAsync(entityType.GetTableName());
+        IEnumerable<string>? effectiveSelect = isTph ? EnsureDiscriminatorSelected(entityType, select) : select;
+        NullableResponse<TableEntity> response = await client.GetEntityIfExistsAsync<TableEntity>(partitionKey, rowKey, effectiveSelect, cancellationToken);
+        return response.HasValue ? TryMaterializeFromTableEntity<TEntity>(entityType, response.Value!, isTph) : null;
     }
 
     public TEntity? ExecutePointRead<TEntity>(
@@ -321,16 +322,17 @@ public sealed class TableStorageBackend(TableStorageClientProvider clientProvide
         ArgumentNullException.ThrowIfNull(partitionKey);
         ArgumentNullException.ThrowIfNull(rowKey);
 
-        ITableSetQueryAccessor<TEntity> accessor = (ITableSetQueryAccessor<TEntity>)clientProvider.GetTableSetAccessor(entityType);
-
-        if (!HasValueConverters(entityType))
+        bool isTph = entityType.IsTphHierarchy();
+        if (!isTph && !HasValueConverters(entityType))
         {
+            ITableSetQueryAccessor<TEntity> accessor = (ITableSetQueryAccessor<TEntity>)clientProvider.GetTableSetAccessor(entityType);
             return accessor.GetEntityOrDefault(partitionKey, rowKey, select);
         }
 
-        TableClient client = accessor.GetClientSync();
-        NullableResponse<TableEntity> response = client.GetEntityIfExists<TableEntity>(partitionKey, rowKey, select);
-        return response.HasValue ? MaterializeFromTableEntity<TEntity>(entityType, response.Value!) : null;
+        TableClient client = clientProvider.GetTableClientSync(entityType.GetTableName());
+        IEnumerable<string>? effectiveSelect = isTph ? EnsureDiscriminatorSelected(entityType, select) : select;
+        NullableResponse<TableEntity> response = client.GetEntityIfExists<TableEntity>(partitionKey, rowKey, effectiveSelect);
+        return response.HasValue ? TryMaterializeFromTableEntity<TEntity>(entityType, response.Value!, isTph) : null;
     }
 
     public async IAsyncEnumerable<TEntity> ExecuteQueryAsync<TEntity>(
@@ -349,11 +351,12 @@ public sealed class TableStorageBackend(TableStorageClientProvider clientProvide
         }
 
         int? maxPerPage = ComputeMaxPerPage(limit);
-        ITableSetQueryAccessor<TEntity> accessor = (ITableSetQueryAccessor<TEntity>)clientProvider.GetTableSetAccessor(entityType);
+        bool isTph = entityType.IsTphHierarchy();
         int yielded = 0;
 
-        if (!HasValueConverters(entityType))
+        if (!isTph && !HasValueConverters(entityType))
         {
+            ITableSetQueryAccessor<TEntity> accessor = (ITableSetQueryAccessor<TEntity>)clientProvider.GetTableSetAccessor(entityType);
             await foreach (TEntity entity in accessor.QueryAsync(filter, maxPerPage, select, cancellationToken))
             {
                 yield return entity;
@@ -367,12 +370,30 @@ public sealed class TableStorageBackend(TableStorageClientProvider clientProvide
             yield break;
         }
 
-        TableClient client = await accessor.GetClientAsync();
-        string? odataFilter = filter is null ? null : TableEntityODataFilterTranslator.Translate(entityType, filter);
-
-        await foreach (TableEntity tableEntity in client.QueryAsync<TableEntity>(odataFilter, maxPerPage ?? clientProvider.TableOptions.PageSize, select, cancellationToken))
+        string? discriminatorFilter = null;
+        if (isTph)
         {
-            yield return MaterializeFromTableEntity<TEntity>(entityType, tableEntity);
+            discriminatorFilter = TableEntityODataFilterTranslator.BuildDiscriminatorFilter(entityType, out bool hasConcreteTypes);
+            if (!hasConcreteTypes)
+            {
+                yield break;
+            }
+        }
+
+        string? userFilter = filter is null ? null : TableEntityODataFilterTranslator.Translate(entityType, filter);
+        string? odataFilter = TableEntityODataFilterTranslator.CombineFilters(discriminatorFilter, userFilter);
+        IEnumerable<string>? effectiveSelect = isTph ? EnsureDiscriminatorSelected(entityType, select) : select;
+        TableClient client = await clientProvider.GetTableClientAsync(entityType.GetTableName());
+
+        await foreach (TableEntity tableEntity in client.QueryAsync<TableEntity>(odataFilter, maxPerPage ?? clientProvider.TableOptions.PageSize, effectiveSelect, cancellationToken))
+        {
+            TEntity? materialized = TryMaterializeFromTableEntity<TEntity>(entityType, tableEntity, isTph);
+            if (materialized is null)
+            {
+                continue;
+            }
+
+            yield return materialized;
 
             if (limit.HasValue && ++yielded >= limit.Value)
             {
@@ -396,11 +417,12 @@ public sealed class TableStorageBackend(TableStorageClientProvider clientProvide
         }
 
         int? maxPerPage = ComputeMaxPerPage(limit);
-        ITableSetQueryAccessor<TEntity> accessor = (ITableSetQueryAccessor<TEntity>)clientProvider.GetTableSetAccessor(entityType);
+        bool isTph = entityType.IsTphHierarchy();
         int yielded = 0;
 
-        if (!HasValueConverters(entityType))
+        if (!isTph && !HasValueConverters(entityType))
         {
+            ITableSetQueryAccessor<TEntity> accessor = (ITableSetQueryAccessor<TEntity>)clientProvider.GetTableSetAccessor(entityType);
             foreach (TEntity entity in accessor.Query(filter, maxPerPage, select))
             {
                 yield return entity;
@@ -414,12 +436,30 @@ public sealed class TableStorageBackend(TableStorageClientProvider clientProvide
             yield break;
         }
 
-        TableClient client = accessor.GetClientSync();
-        string? odataFilter = filter is null ? null : TableEntityODataFilterTranslator.Translate(entityType, filter);
-
-        foreach (TableEntity tableEntity in client.Query<TableEntity>(odataFilter, maxPerPage ?? clientProvider.TableOptions.PageSize, select))
+        string? discriminatorFilter = null;
+        if (isTph)
         {
-            yield return MaterializeFromTableEntity<TEntity>(entityType, tableEntity);
+            discriminatorFilter = TableEntityODataFilterTranslator.BuildDiscriminatorFilter(entityType, out bool hasConcreteTypes);
+            if (!hasConcreteTypes)
+            {
+                yield break;
+            }
+        }
+
+        string? userFilter = filter is null ? null : TableEntityODataFilterTranslator.Translate(entityType, filter);
+        string? odataFilter = TableEntityODataFilterTranslator.CombineFilters(discriminatorFilter, userFilter);
+        IEnumerable<string>? effectiveSelect = isTph ? EnsureDiscriminatorSelected(entityType, select) : select;
+        TableClient client = clientProvider.GetTableClientSync(entityType.GetTableName());
+
+        foreach (TableEntity tableEntity in client.Query<TableEntity>(odataFilter, maxPerPage ?? clientProvider.TableOptions.PageSize, effectiveSelect))
+        {
+            TEntity? materialized = TryMaterializeFromTableEntity<TEntity>(entityType, tableEntity, isTph);
+            if (materialized is null)
+            {
+                continue;
+            }
+
+            yield return materialized;
 
             if (limit.HasValue && ++yielded >= limit.Value)
             {
@@ -440,14 +480,125 @@ public sealed class TableStorageBackend(TableStorageClientProvider clientProvide
             : limit.Value;
     }
 
-    private static TEntity MaterializeFromTableEntity<TEntity>(IReadOnlyEntityType entityType, TableEntity tableEntity)
+    private static IEnumerable<string>? EnsureDiscriminatorSelected(IReadOnlyEntityType entityType, IEnumerable<string>? select)
+    {
+        if (select is null)
+        {
+            return null;
+        }
+
+        IReadOnlyProperty? discriminatorProperty = entityType.FindDiscriminatorProperty();
+        if (discriminatorProperty is null)
+        {
+            return select;
+        }
+
+        string discriminatorColumn = GetDiscriminatorColumnName(entityType, discriminatorProperty);
+        List<string> columns = [.. select];
+        if (!columns.Contains(discriminatorColumn, StringComparer.Ordinal))
+        {
+            columns.Add(discriminatorColumn);
+        }
+
+        return columns;
+    }
+
+    private static string GetDiscriminatorColumnName(IReadOnlyEntityType entityType, IReadOnlyProperty discriminatorProperty)
+    {
+        string name = discriminatorProperty.Name;
+        if (string.Equals(name, entityType.GetPartitionKeyPropertyName(), StringComparison.Ordinal)
+            || string.Equals(name, nameof(ITableEntity.PartitionKey), StringComparison.Ordinal))
+        {
+            return nameof(ITableEntity.PartitionKey);
+        }
+
+        if (string.Equals(name, entityType.GetRowKeyPropertyName(), StringComparison.Ordinal)
+            || string.Equals(name, nameof(ITableEntity.RowKey), StringComparison.Ordinal))
+        {
+            return nameof(ITableEntity.RowKey);
+        }
+
+        return name;
+    }
+
+    private static IReadOnlyEntityType? ResolveConcreteEntityType(
+        IReadOnlyEntityType queryEntityType,
+        TableEntity tableEntity,
+        out object? discriminatorValue)
+    {
+        IReadOnlyProperty? discriminatorProperty = queryEntityType.FindDiscriminatorProperty();
+        if (discriminatorProperty is null)
+        {
+            discriminatorValue = null;
+            return queryEntityType.IsAbstract() ? null : queryEntityType;
+        }
+
+        string discriminatorColumn = GetDiscriminatorColumnName(queryEntityType, discriminatorProperty);
+        object? rawValue;
+        if (string.Equals(discriminatorColumn, nameof(ITableEntity.PartitionKey), StringComparison.Ordinal))
+        {
+            rawValue = tableEntity.PartitionKey;
+        }
+        else if (string.Equals(discriminatorColumn, nameof(ITableEntity.RowKey), StringComparison.Ordinal))
+        {
+            rawValue = tableEntity.RowKey;
+        }
+        else if (!tableEntity.TryGetValue(discriminatorColumn, out rawValue))
+        {
+            rawValue = null;
+        }
+
+        discriminatorValue = ConvertFromProviderValue(rawValue, discriminatorProperty);
+
+        foreach (IReadOnlyEntityType candidate in queryEntityType.GetDerivedTypesInclusive())
+        {
+            if (candidate.IsAbstract())
+            {
+                continue;
+            }
+
+            if (Equals(candidate.GetDiscriminatorValue(), discriminatorValue))
+            {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
+
+    private static TEntity? TryMaterializeFromTableEntity<TEntity>(
+        IReadOnlyEntityType entityType,
+        TableEntity tableEntity,
+        bool isTph)
         where TEntity : class
     {
-        TEntity entity = Activator.CreateInstance<TEntity>();
-        string pkPropName = entityType.GetPartitionKeyPropertyName();
-        string rkPropName = entityType.GetRowKeyPropertyName();
+        IReadOnlyEntityType concreteEntityType;
+        if (isTph)
+        {
+            IReadOnlyEntityType? resolved = ResolveConcreteEntityType(entityType, tableEntity, out object? discriminatorValue);
+            if (resolved is null)
+            {
+                if (entityType.BaseType is not null)
+                {
+                    return null;
+                }
 
-        if (entity is ITableEntity directTableEntity)
+                throw new InvalidOperationException(
+                    $"Unable to materialize entity in hierarchy '{entityType.GetRootType().DisplayName()}' for unrecognized discriminator value '{discriminatorValue ?? "<null>"}'.");
+            }
+
+            concreteEntityType = resolved;
+        }
+        else
+        {
+            concreteEntityType = entityType;
+        }
+
+        object instance = Activator.CreateInstance(concreteEntityType.ClrType)!;
+        string pkPropName = concreteEntityType.GetPartitionKeyPropertyName();
+        string rkPropName = concreteEntityType.GetRowKeyPropertyName();
+
+        if (instance is ITableEntity directTableEntity)
         {
             directTableEntity.PartitionKey = tableEntity.PartitionKey;
             directTableEntity.RowKey = tableEntity.RowKey;
@@ -455,7 +606,7 @@ public sealed class TableStorageBackend(TableStorageClientProvider clientProvide
             directTableEntity.ETag = tableEntity.ETag;
         }
 
-        foreach (IReadOnlyProperty property in entityType.GetProperties())
+        foreach (IReadOnlyProperty property in concreteEntityType.GetProperties())
         {
             PropertyInfo? clrProperty = property.PropertyInfo;
             if (clrProperty is null || !clrProperty.CanWrite)
@@ -467,13 +618,13 @@ public sealed class TableStorageBackend(TableStorageClientProvider clientProvide
 
             if (string.Equals(name, nameof(ITableEntity.ETag), StringComparison.Ordinal))
             {
-                clrProperty.SetValue(entity, tableEntity.ETag);
+                clrProperty.SetValue(instance, tableEntity.ETag);
                 continue;
             }
 
             if (string.Equals(name, nameof(ITableEntity.Timestamp), StringComparison.Ordinal))
             {
-                clrProperty.SetValue(entity, tableEntity.Timestamp);
+                clrProperty.SetValue(instance, tableEntity.Timestamp);
                 continue;
             }
 
@@ -494,16 +645,16 @@ public sealed class TableStorageBackend(TableStorageClientProvider clientProvide
             object? convertedValue = ConvertFromProviderValue(rawValue, property);
             if (convertedValue is not null || !property.ClrType.IsValueType || Nullable.GetUnderlyingType(property.ClrType) is not null)
             {
-                clrProperty.SetValue(entity, convertedValue);
+                clrProperty.SetValue(instance, convertedValue);
             }
         }
 
-        if (entity is IChangeTracking tracked)
+        if (instance is IChangeTracking tracked)
         {
             tracked.AcceptChanges();
         }
 
-        return entity;
+        return (TEntity)instance;
     }
 
     private static object? ConvertFromProviderValue(object? rawValue, IReadOnlyProperty property)
@@ -535,6 +686,13 @@ public sealed class TableStorageBackend(TableStorageClientProvider clientProvide
         if (targetType.IsInstanceOfType(rawValue))
         {
             return rawValue;
+        }
+
+        if (targetType.IsEnum)
+        {
+            return rawValue is string enumStr
+                ? Enum.Parse(targetType, enumStr, ignoreCase: false)
+                : Enum.ToObject(targetType, rawValue);
         }
 
         if (targetType == typeof(DateTime) && rawValue is DateTimeOffset dto)
@@ -619,12 +777,13 @@ public sealed class TableStorageBackend(TableStorageClientProvider clientProvide
         string pkPropName = entityType.GetPartitionKeyPropertyName();
         string rkPropName = entityType.GetRowKeyPropertyName();
         IProperty? etagProperty = entityType.FindProperty(nameof(ITableEntity.ETag));
+        bool isTph = entityType.IsTphHierarchy();
 
         switch (entry.EntityState)
         {
             case EntityState.Added:
                 {
-                    if (!HasValueConverters(entityType) && entry.ToEntityEntry().Entity is ITableEntity directEntity)
+                    if (!isTph && !HasValueConverters(entityType) && entry.ToEntityEntry().Entity is ITableEntity directEntity)
                     {
                         return new TableTransactionAction(TableTransactionActionType.Add, directEntity);
                     }
@@ -649,7 +808,7 @@ public sealed class TableStorageBackend(TableStorageClientProvider clientProvide
                         return new TableTransactionAction(TableTransactionActionType.UpdateMerge, partialEntity, ifMatch);
                     }
 
-                    if (!HasValueConverters(entityType) && entry.ToEntityEntry().Entity is ITableEntity directEntity)
+                    if (!isTph && !HasValueConverters(entityType) && entry.ToEntityEntry().Entity is ITableEntity directEntity)
                     {
                         return new TableTransactionAction(TableTransactionActionType.UpdateReplace, directEntity, ifMatch);
                     }
@@ -708,6 +867,8 @@ public sealed class TableStorageBackend(TableStorageClientProvider clientProvide
             tableEntity.ETag = ifMatch.Value;
         }
 
+        IProperty? discriminatorProperty = entityType.FindDiscriminatorProperty();
+
         foreach (IProperty property in entityType.GetProperties())
         {
             if (IsSystemOrKeyProperty(property.Name, pkPropName, rkPropName))
@@ -715,7 +876,13 @@ public sealed class TableStorageBackend(TableStorageClientProvider clientProvide
                 continue;
             }
 
-            object? value = ConvertPropertyValue(entry.GetCurrentValue(property), property);
+            object? currentValue = entry.GetCurrentValue(property);
+            if (currentValue is null && ReferenceEquals(property, discriminatorProperty))
+            {
+                currentValue = entityType.GetDiscriminatorValue();
+            }
+
+            object? value = ConvertPropertyValue(currentValue, property);
             if (value is not null)
             {
                 tableEntity[property.Name] = value;

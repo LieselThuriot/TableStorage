@@ -5,6 +5,7 @@ using Azure.Data.Tables;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking.Internal;
 using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.EntityFrameworkCore.Metadata.Internal;
 using Microsoft.EntityFrameworkCore.Query;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using TableStorage.EntityFrameworkCore.Storage;
@@ -469,7 +470,12 @@ public sealed class TableStorageShapedQueryCompilingExpressionVisitor(
     {
         queryContext.InitializeStateManager(standAlone: false);
 
-        IKey? primaryKey = entityType.FindPrimaryKey();
+        bool isTph = entityType.IsTphHierarchy();
+        IEntityType concreteEntityType = isTph
+            ? queryContext.Context.Model.FindEntityType(entity.GetType()) ?? entityType
+            : entityType;
+
+        IKey? primaryKey = entityType.GetRootType().FindPrimaryKey();
         if (primaryKey is not null)
         {
             IReadOnlyList<IProperty> keyProperties = primaryKey.Properties;
@@ -491,8 +497,18 @@ public sealed class TableStorageShapedQueryCompilingExpressionVisitor(
             }
         }
 
-        ISnapshot snapshot = Snapshot.Empty;
-        _ = queryContext.StartTracking(entityType, entity, in snapshot);
+        ISnapshot snapshot = concreteEntityType is IRuntimeEntityType { ShadowPropertyCount: > 0 } runtimeEntityType
+            ? runtimeEntityType.EmptyShadowValuesFactory()
+            : Snapshot.Empty;
+
+        if (isTph
+            && concreteEntityType.FindDiscriminatorProperty() is IProperty discriminatorProperty
+            && discriminatorProperty.IsShadowProperty())
+        {
+            snapshot[discriminatorProperty.GetShadowIndex()] = concreteEntityType.GetDiscriminatorValue();
+        }
+
+        _ = queryContext.StartTracking(concreteEntityType, entity, in snapshot);
         return entity;
     }
 #pragma warning restore EF1001

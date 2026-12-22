@@ -11,7 +11,7 @@ public static class TableStorageEntityTypeExtensions
     {
         ArgumentNullException.ThrowIfNull(entityType);
 
-        return entityType[TableStorageAnnotationNames.StorageKind] as string;
+        return FindHierarchyAnnotation(entityType, TableStorageAnnotationNames.StorageKind);
     }
 
     public static void SetStorageKind(this IMutableEntityType entityType, string? storageKind)
@@ -32,7 +32,8 @@ public static class TableStorageEntityTypeExtensions
     {
         ArgumentNullException.ThrowIfNull(entityType);
 
-        return (entityType[TableStorageAnnotationNames.TableName] as string) ?? entityType.ShortName();
+        return FindHierarchyAnnotation(entityType, TableStorageAnnotationNames.TableName)
+            ?? entityType.GetRootType().ShortName();
     }
 
     public static void SetTableName(this IMutableEntityType entityType, string? tableName)
@@ -53,8 +54,10 @@ public static class TableStorageEntityTypeExtensions
     {
         ArgumentNullException.ThrowIfNull(entityType);
 
-        return (entityType[TableStorageAnnotationNames.PartitionKeyProperty] as string)
+        IReadOnlyEntityType rootType = entityType.GetRootType();
+        return FindHierarchyAnnotation(entityType, TableStorageAnnotationNames.PartitionKeyProperty)
             ?? TableSetAttributeInfo.Find(entityType.ClrType)?.EffectivePartitionKey
+            ?? (!ReferenceEquals(rootType, entityType) ? TableSetAttributeInfo.Find(rootType.ClrType)?.EffectivePartitionKey : null)
             ?? ModelInfo.DefaultPartitionKey;
     }
 
@@ -76,8 +79,10 @@ public static class TableStorageEntityTypeExtensions
     {
         ArgumentNullException.ThrowIfNull(entityType);
 
-        return (entityType[TableStorageAnnotationNames.RowKeyProperty] as string)
+        IReadOnlyEntityType rootType = entityType.GetRootType();
+        return FindHierarchyAnnotation(entityType, TableStorageAnnotationNames.RowKeyProperty)
             ?? TableSetAttributeInfo.Find(entityType.ClrType)?.EffectiveRowKey
+            ?? (!ReferenceEquals(rootType, entityType) ? TableSetAttributeInfo.Find(rootType.ClrType)?.EffectiveRowKey : null)
             ?? ModelInfo.DefaultRowKey;
     }
 
@@ -95,6 +100,13 @@ public static class TableStorageEntityTypeExtensions
         return entityType.SetOrRemoveAnnotation(TableStorageAnnotationNames.RowKeyProperty, propertyName, fromDataAnnotation)?.Value as string;
     }
 
+    public static bool IsTphHierarchy(this IReadOnlyEntityType entityType)
+    {
+        ArgumentNullException.ThrowIfNull(entityType);
+
+        return entityType.BaseType is not null || entityType.GetDerivedTypes().Any();
+    }
+
     public static ModelInfo GetModelInfo(this IReadOnlyEntityType entityType)
     {
         ArgumentNullException.ThrowIfNull(entityType);
@@ -103,5 +115,18 @@ public static class TableStorageEntityTypeExtensions
             entityType.GetPartitionKeyPropertyName(),
             entityType.GetRowKeyPropertyName(),
             entityType.ClrType);
+    }
+
+    private static string? FindHierarchyAnnotation(IReadOnlyEntityType entityType, string annotationName)
+    {
+        for (IReadOnlyEntityType? current = entityType; current is not null; current = current.BaseType)
+        {
+            if (current[annotationName] is string value)
+            {
+                return value;
+            }
+        }
+
+        return null;
     }
 }
