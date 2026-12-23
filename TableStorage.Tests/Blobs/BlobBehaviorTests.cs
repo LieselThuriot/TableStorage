@@ -170,7 +170,7 @@ public sealed class BlobBehaviorTests(AzuriteFixture azuriteFixture) : AzuriteCo
         Assert.Equal(["r1", "r2"], p1Rows.Order(StringComparer.Ordinal));
     }
 
-    [Fact(Skip = "Known bug: BaseBlobSet.FindPartitionsAsync ignores the row parameter when Options.UseTags is false and returns all partition keys in the container.")]
+    [Fact]
     public async Task FindPartitionsAsync_WithTagsDisabled_FiltersByRowKey()
     {
         string container = NewContainerName("bbtfpbug");

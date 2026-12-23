@@ -110,13 +110,16 @@ internal sealed class BlobTagQueryVisitor<T>(ModelInfo modelInfo, IReadOnlyColle
 
     protected override Expression VisitBinary(BinaryExpression node)
     {
-        var left = Visit(node.Left);
+        Expression leftSource = UnwrapEnumConvert(node.Left, out Type? leftEnumType);
+        Expression rightSource = UnwrapEnumConvert(node.Right, out Type? rightEnumType);
+
+        var left = Visit(leftSource);
         if (!IsTag(left))
         {
             return Expression.Constant(true);
         }
 
-        var right = Visit(node.Right);
+        var right = Visit(rightSource);
         if (!IsTag(right))
         {
             return Expression.Constant(true);
@@ -128,21 +131,30 @@ internal sealed class BlobTagQueryVisitor<T>(ModelInfo modelInfo, IReadOnlyColle
                                   or ExpressionType.OrElse
                                   or ExpressionType.ExclusiveOr))
         {
-            if (left is ConstantExpression leftConstant && leftConstant.Type != typeof(string))
+            Type? enumType = leftEnumType ?? rightEnumType;
+            if (enumType is not null && node.NodeType is not (ExpressionType.Equal or ExpressionType.NotEqual))
             {
-                left = Expression.Constant(leftConstant.Value?.ToString());
+                return Expression.Constant(true);
             }
 
-            if (right is ConstantExpression rightConstant && rightConstant.Type != typeof(string))
-            {
-                right = Expression.Constant(rightConstant.Value?.ToString());
-            }
+            left = ConvertConstantToString(left, enumType);
+            right = ConvertConstantToString(right, enumType);
+        }
+
+        if (left.Type != right.Type)
+        {
+            return Expression.Constant(true);
         }
 
         return Expression.MakeBinary(node.NodeType, left, right);
 
         bool IsTag(Expression expression)
         {
+            while (expression is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } unary)
+            {
+                expression = unary.Operand;
+            }
+
             if (expression is MemberExpression member)
             {
                 string name = member.Member.Name;
@@ -163,5 +175,103 @@ internal sealed class BlobTagQueryVisitor<T>(ModelInfo modelInfo, IReadOnlyColle
 
             return true;
         }
+    }
+
+    private static Expression UnwrapEnumConvert(Expression expression, out Type? enumType)
+    {
+        if (expression is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Operand: MemberExpression member })
+        {
+            Type underlying = Nullable.GetUnderlyingType(member.Type) ?? member.Type;
+            if (underlying.IsEnum)
+            {
+                enumType = underlying;
+                return member;
+            }
+        }
+
+        if (expression is MemberExpression directMember)
+        {
+            Type underlying = Nullable.GetUnderlyingType(directMember.Type) ?? directMember.Type;
+            enumType = underlying.IsEnum ? underlying : null;
+            return directMember;
+        }
+
+        enumType = null;
+        return expression;
+    }
+
+    private static Expression ConvertConstantToString(Expression expression, Type? enumType)
+    {
+        Expression unwrapped = expression;
+        while (unwrapped is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } unary &&
+               IsLosslessConvert(unary, enumType))
+        {
+            unwrapped = unary.Operand;
+        }
+
+        if (unwrapped is ConstantExpression constant)
+        {
+            if (constant.Type == typeof(string))
+            {
+                return constant;
+            }
+
+            object? value = constant.Value;
+            string? stringValue;
+            if (value is null)
+            {
+                stringValue = null;
+            }
+            else if (enumType is not null)
+            {
+                if (value.GetType() == enumType)
+                {
+                    stringValue = value.ToString();
+                }
+                else if (value.GetType() == Enum.GetUnderlyingType(enumType))
+                {
+                    stringValue = Enum.ToObject(enumType, value).ToString();
+                }
+                else
+                {
+                    return expression;
+                }
+            }
+            else
+            {
+                stringValue = value.ToString();
+            }
+
+            return Expression.Constant(stringValue, typeof(string));
+        }
+
+        return expression;
+    }
+
+    private static bool IsLosslessConvert(UnaryExpression unary, Type? enumType)
+    {
+        Type from = unary.Operand.Type;
+        Type to = unary.Type;
+
+        if (from == to || Nullable.GetUnderlyingType(to) == from)
+        {
+            return true;
+        }
+
+        if (enumType is not null)
+        {
+            Type underlying = Enum.GetUnderlyingType(enumType);
+            Type fromNonNullable = Nullable.GetUnderlyingType(from) ?? from;
+            Type toNonNullable = Nullable.GetUnderlyingType(to) ?? to;
+            bool fromIsNullable = Nullable.GetUnderlyingType(from) is not null;
+            bool toIsNullable = Nullable.GetUnderlyingType(to) is not null;
+
+            if (fromNonNullable == enumType && toNonNullable == underlying && (!fromIsNullable || toIsNullable))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

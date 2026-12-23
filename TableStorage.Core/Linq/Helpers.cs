@@ -141,8 +141,12 @@ internal static class Helpers
 
     public static async Task<T> FirstAsync<T>(IAsyncEnumerable<T> table, CancellationToken token)
     {
-        T? result = await FirstOrDefaultAsync(table, token);
-        return result ?? throw new InvalidOperationException("No element satisfies the condition in predicate. -or- The source sequence is empty.");
+        await foreach (T item in table.WithCancellation(token))
+        {
+            return item;
+        }
+
+        throw new InvalidOperationException("No element satisfies the condition in predicate. -or- The source sequence is empty.");
     }
 
     public static async Task<T?> FirstOrDefaultAsync<T>(IAsyncEnumerable<T> table, CancellationToken token)
@@ -157,8 +161,26 @@ internal static class Helpers
 
     public static async Task<T> SingleAsync<T>(IAsyncEnumerable<T> table, CancellationToken token = default)
     {
-        T? result = await SingleOrDefaultAsync(table, token);
-        return result ?? throw new InvalidOperationException("No element satisfies the condition in predicate. -or- The source sequence is empty.");
+        T result = default!;
+        bool gotOne = false;
+
+        await foreach (T item in table.WithCancellation(token))
+        {
+            if (gotOne)
+            {
+                throw new InvalidOperationException("The input sequence contains more than one element.");
+            }
+
+            result = item;
+            gotOne = true;
+        }
+
+        if (!gotOne)
+        {
+            throw new InvalidOperationException("No element satisfies the condition in predicate. -or- The source sequence is empty.");
+        }
+
+        return result;
     }
 
     public static async Task<T?> SingleOrDefaultAsync<T>(IAsyncEnumerable<T> table, CancellationToken token = default)

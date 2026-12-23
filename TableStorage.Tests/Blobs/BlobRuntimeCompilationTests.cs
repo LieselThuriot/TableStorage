@@ -262,5 +262,56 @@ public sealed class BlobRuntimeCompilationTests(AzuriteFixture azuriteFixture) :
         Assert.Single(syncResults);
         Assert.Equal("r2", syncResults[0].Entity.RowKey);
     }
+
+    [Fact]
+    public async Task CompiledBlobQueryHandler_EnumTagRangeComparison_EvaluatesNumericallyAtRuntime()
+    {
+        string container = NewContainerName("brcenumrng");
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        BlobOptions options = new()
+        {
+            Serializer = new RecordingBlobSerializer(),
+            CreateContainerIfNotExists = CreateIfNotExistsMode.Once,
+            UseTags = true,
+        };
+        options.EnableCompilationAtRuntime();
+
+        BlobStorageFactory factory = new(new BlobServiceClient(ConnectionString), options.CreateContainerIfNotExists);
+        BlobSet<BlobEnumTagEntity> set = new(
+            factory,
+            container,
+            options,
+            type => new ModelInfo(ModelInfo.DefaultPartitionKey, ModelInfo.DefaultRowKey, type),
+            [nameof(BlobEnumTagEntity.Status)]);
+
+        await set.AddEntityAsync(new BlobEnumTagEntity { PartitionKey = "p1", RowKey = "r-draft", Status = BlobStatus.Draft }, ct);
+        await set.AddEntityAsync(new BlobEnumTagEntity { PartitionKey = "p1", RowKey = "r-active", Status = BlobStatus.Active }, ct);
+
+        List<BlobEnumTagEntity> results = [];
+        await foreach (BlobEnumTagEntity entity in set.QueryAsync(x => x.Status > BlobStatus.Draft, ct))
+        {
+            results.Add(entity);
+        }
+
+        Assert.Single(results);
+        Assert.Equal("r-active", results[0].RowKey);
+        Assert.Equal(BlobStatus.Active, results[0].Status);
+    }
+}
+
+public sealed class BlobEnumTagEntity : IBlobEntity
+{
+    public string PartitionKey { get; set; } = string.Empty;
+    public string RowKey { get; set; } = string.Empty;
+
+    [Tag]
+    public BlobStatus Status { get; set; }
+
+    public object this[string key] => key switch
+    {
+        nameof(Status) => Status,
+        _ => string.Empty,
+    };
 }
 #endif

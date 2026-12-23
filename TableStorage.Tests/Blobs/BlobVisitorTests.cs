@@ -12,6 +12,7 @@ public sealed class BlobQueryItem
     public string? Category { get; set; }
     public int Priority { get; set; }
     public BlobStatus Status { get; set; }
+    public BlobStatus? OptionalStatus { get; set; }
     public string? Notes { get; set; }
 }
 
@@ -19,6 +20,12 @@ public enum BlobStatus
 {
     Draft,
     Active,
+}
+
+public enum BlobPriorityLevel
+{
+    Low,
+    High,
 }
 
 public sealed class BlobTagItem : IBlobEntity
@@ -30,6 +37,7 @@ public sealed class BlobTagItem : IBlobEntity
     public string? Category { get; set; }
     public int Priority { get; set; }
     public BlobStatus Status { get; set; }
+    public BlobStatus? OptionalStatus { get; set; }
     public string? Other { get; set; }
 
     public object this[string key] => key switch
@@ -159,13 +167,54 @@ public sealed class BlobVisitorTests
         Assert.False(visitor.Error);
     }
 
-    [Fact(Skip = "Known bug: enum comparisons compile to Convert(member, Int32) in expression trees, which BlobQueryVisitor does not unwrap.")]
+    [Fact]
     public void EnumTagLiteral_ConvertsToNameValue()
     {
         BlobQueryVisitor visitor = VisitQuery(x => x.Status == BlobStatus.Active, null, "Status");
 
         Assert.Equal("\"Status\" = 'Active'", visitor.Filter);
         Assert.False(visitor.Error);
+    }
+
+    [Fact]
+    public void ReversedOperands_Inequalities_FlipOperator()
+    {
+        BlobQueryVisitor lessThan = VisitQuery(x => 5 < x.Priority, null, "Priority");
+        Assert.Equal("\"Priority\" > '5'", lessThan.Filter);
+        Assert.False(lessThan.Error);
+
+        BlobQueryVisitor greaterOrEqual = VisitQuery(x => 10 >= x.Priority, null, "Priority");
+        Assert.Equal("\"Priority\" <= '10'", greaterOrEqual.Filter);
+        Assert.False(greaterOrEqual.Error);
+
+        BlobQueryVisitor greaterThan = VisitQuery(x => 5 > x.Priority, null, "Priority");
+        Assert.Equal("\"Priority\" < '5'", greaterThan.Filter);
+        Assert.False(greaterThan.Error);
+
+        BlobQueryVisitor lessOrEqual = VisitQuery(x => 10 <= x.Priority, null, "Priority");
+        Assert.Equal("\"Priority\" >= '10'", lessOrEqual.Filter);
+        Assert.False(lessOrEqual.Error);
+
+        BlobQueryVisitor equality = VisitQuery(x => 5 == x.Priority, null, "Priority");
+        Assert.Equal("\"Priority\" = '5'", equality.Filter);
+        Assert.False(equality.Error);
+
+        BlobQueryVisitor reversedEnum = VisitQuery(x => BlobStatus.Active == x.Status, null, "Status");
+        Assert.Equal("\"Status\" = 'Active'", reversedEnum.Filter);
+        Assert.False(reversedEnum.Error);
+    }
+
+    [Fact]
+    public void NullableEnumTag_ComparesValueAndHandlesNull()
+    {
+        BlobQueryVisitor active = VisitQuery(x => x.OptionalStatus == BlobStatus.Active, null, "OptionalStatus");
+        Assert.Equal("\"OptionalStatus\" = 'Active'", active.Filter);
+        Assert.False(active.Error);
+
+        BlobQueryVisitor nullComparison = VisitQuery(x => x.OptionalStatus == null, null, "OptionalStatus");
+        Assert.Null(nullComparison.Filter);
+        Assert.False(nullComparison.Error);
+        Assert.False(nullComparison.SimpleFilter);
     }
 
     [Fact]
@@ -252,7 +301,7 @@ public sealed class BlobVisitorTests
         Assert.False(compiled(new BlobTagAccessor(new Dictionary<string, string> { ["Priority"] = "6" })));
     }
 
-    [Fact(Skip = "Known bug: enum comparisons compile to Convert(member, Int32) in expression trees, which BlobTagQueryVisitor does not unwrap.")]
+    [Fact]
     public void TagQueryVisitor_EnumTagLiteral_ComparesAsName()
     {
         Expression<Func<BlobTagItem, bool>> expression = x => x.Status == BlobStatus.Active;
@@ -263,6 +312,42 @@ public sealed class BlobVisitorTests
     }
 
     [Fact]
+    public void TagQueryVisitor_ReversedEnumTagLiteral_ComparesAsName()
+    {
+        Expression<Func<BlobTagItem, bool>> expression = x => BlobStatus.Active == x.Status;
+        Func<BlobTagAccessor, bool> compiled = CompileTagFilter(expression, ["Status"]);
+
+        Assert.True(compiled(new BlobTagAccessor(new Dictionary<string, string> { ["Status"] = "Active" })));
+        Assert.False(compiled(new BlobTagAccessor(new Dictionary<string, string> { ["Status"] = "Draft" })));
+    }
+
+    [Fact]
+    public void TagQueryVisitor_NullableEnumTag_ComparesValueAndNull()
+    {
+        Expression<Func<BlobTagItem, bool>> activeExpr = x => x.OptionalStatus == BlobStatus.Active;
+        Func<BlobTagAccessor, bool> activeCompiled = CompileTagFilter(activeExpr, ["OptionalStatus"]);
+
+        Assert.True(activeCompiled(new BlobTagAccessor(new Dictionary<string, string> { ["OptionalStatus"] = "Active" })));
+        Assert.False(activeCompiled(new BlobTagAccessor(new Dictionary<string, string> { ["OptionalStatus"] = "Draft" })));
+        Assert.False(activeCompiled(new BlobTagAccessor(new Dictionary<string, string>())));
+
+        Expression<Func<BlobTagItem, bool>> nullExpr = x => x.OptionalStatus == null;
+        Func<BlobTagAccessor, bool> nullCompiled = CompileTagFilter(nullExpr, ["OptionalStatus"]);
+
+        Assert.True(nullCompiled(new BlobTagAccessor(new Dictionary<string, string>())));
+        Assert.False(nullCompiled(new BlobTagAccessor(new Dictionary<string, string> { ["OptionalStatus"] = "Active" })));
+    }
+
+    [Fact]
+    public void TagQueryVisitor_NonTagEnumMember_BecomesConstantTrue()
+    {
+        Expression<Func<BlobTagItem, bool>> expression = x => x.Status == BlobStatus.Active;
+        Func<BlobTagAccessor, bool> compiled = CompileTagFilter(expression, ["Category"]);
+
+        Assert.True(compiled(new BlobTagAccessor(new Dictionary<string, string>())));
+    }
+
+    [Fact]
     public void TagQueryVisitor_LogicalAnd_CombinesTagClauses()
     {
         Expression<Func<BlobTagItem, bool>> expression = x => x.Category == "a" && x.Priority == 5;
@@ -270,6 +355,49 @@ public sealed class BlobVisitorTests
 
         Assert.True(compiled(new BlobTagAccessor(new Dictionary<string, string> { ["Category"] = "a", ["Priority"] = "5" })));
         Assert.False(compiled(new BlobTagAccessor(new Dictionary<string, string> { ["Category"] = "a", ["Priority"] = "4" })));
+    }
+
+    [Fact]
+    public void EnumTagRangeComparisons_SetErrorAndDoNotEmitTagFilter()
+    {
+        BlobQueryVisitor forward = VisitQuery(x => x.Status > BlobStatus.Draft, null, "Status");
+        Assert.True(forward.Error);
+        Assert.False(forward.SimpleFilter);
+        Assert.False(forward.TagOnlyFilter);
+        Assert.Null(forward.Filter);
+
+        BlobQueryVisitor reversed = VisitQuery(x => BlobStatus.Draft < x.Status, null, "Status");
+        Assert.True(reversed.Error);
+        Assert.False(reversed.SimpleFilter);
+        Assert.False(reversed.TagOnlyFilter);
+        Assert.Null(reversed.Filter);
+    }
+
+    [Theory]
+    [InlineData(BlobPriorityLevel.High, 3.7)]
+    public void CapturedCastToInt_DoesNotStripValueChangingConvert(BlobPriorityLevel level, double d)
+    {
+        BlobQueryVisitor enumCast = VisitQuery(x => x.Priority == (int)level, null, "Priority");
+        Assert.True(enumCast.Error);
+        Assert.False(enumCast.SimpleFilter);
+        Assert.DoesNotContain("'High'", enumCast.Filter ?? string.Empty, StringComparison.Ordinal);
+
+        BlobQueryVisitor doubleCast = VisitQuery(x => x.Priority == (int)d, null, "Priority");
+        Assert.True(doubleCast.Error);
+        Assert.False(doubleCast.SimpleFilter);
+        Assert.DoesNotContain("'3.7'", doubleCast.Filter ?? string.Empty, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TagQueryVisitor_EnumRangeComparisons_DeferToEntityFilter()
+    {
+        Func<BlobTagAccessor, bool> forward = CompileTagFilter(x => x.Status > BlobStatus.Draft, ["Status"]);
+        Assert.True(forward(new BlobTagAccessor(new Dictionary<string, string> { ["Status"] = "Active" })));
+        Assert.True(forward(new BlobTagAccessor(new Dictionary<string, string> { ["Status"] = "Draft" })));
+
+        Func<BlobTagAccessor, bool> reversed = CompileTagFilter(x => BlobStatus.Draft < x.Status, ["Status"]);
+        Assert.True(reversed(new BlobTagAccessor(new Dictionary<string, string> { ["Status"] = "Active" })));
+        Assert.True(reversed(new BlobTagAccessor(new Dictionary<string, string> { ["Status"] = "Draft" })));
     }
 
     [Fact]

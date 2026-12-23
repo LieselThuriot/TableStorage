@@ -10,7 +10,7 @@ public static class ITakenTableQueryableExtensions
     {
         if (table is not ITableSetQueryHelper<T> helper)
         {
-            throw new NotSupportedException("BatchUpdateTransactionAsync is not supported on the passed table type.");
+            throw new NotSupportedException("Select is not supported on the passed table type.");
         }
 
         CompilingTableSetQueryHelper<T> compilingHelper = new(helper);

@@ -478,7 +478,11 @@ public abstract class BaseBlobSet<T, TClient> : IStorageSet<T>
         {
             await foreach (BlobItem blob in container.GetBlobsAsync(BlobTraits.None, BlobStates.None, cancellationToken: cancellationToken))
             {
-                yield return BlobId.Parse(blob.Name).PartitionKey;
+                BlobId id = BlobId.Parse(blob.Name);
+                if (id.RowKey == row)
+                {
+                    yield return id.PartitionKey;
+                }
             }
         }
     }

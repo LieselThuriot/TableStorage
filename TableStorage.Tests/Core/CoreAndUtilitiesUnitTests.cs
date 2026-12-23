@@ -1,6 +1,10 @@
 using System.Collections;
+using System.Linq.Expressions;
 using System.Text.Json;
+using Azure;
+using Azure.Data.Tables;
 using TableStorage.Blobs;
+using TableStorage.Linq;
 using TableStorage.Tests.Contexts;
 using TableStorage.Tests.Models;
 
@@ -23,11 +27,27 @@ public sealed class ExtensionsChunkTests
         => [.. chunks.Select(chunk => chunk.ToArray())];
 
     [Fact]
-    public void Array_Empty_ReturnsSingleEmptyChunk()
+    public void Array_Empty_ProducesNoChunks()
     {
         int[] source = [];
 
-        Assert.Equal<int[][]>([[]], Materialize(Extensions.Chunk(source, 3)));
+        Assert.Empty(Extensions.Chunk(source, 3));
+    }
+
+    [Fact]
+    public void Collection_Empty_ProducesNoChunks()
+    {
+        List<int> source = [];
+
+        Assert.Empty(Extensions.Chunk(source, 3));
+    }
+
+    [Fact]
+    public void ReadOnlyCollection_Empty_ProducesNoChunks()
+    {
+        ReadOnlyOnlyCollection<int> source = new([], 0);
+
+        Assert.Empty(Extensions.Chunk(source, 3));
     }
 
     [Fact]
@@ -119,11 +139,11 @@ public sealed class ExtensionsChunkTests
     }
 
     [Fact]
-    public void LazyEnumerable_EmptyArrayFromWhere_ReturnsSingleEmptyChunk()
+    public void LazyEnumerable_EmptyArrayFromWhere_ProducesNoChunks()
     {
         IEnumerable<int> source = Enumerable.Empty<int>().Where(x => x > 0);
 
-        Assert.Equal<int[][]>([[]], Materialize(Extensions.Chunk(source, 2)));
+        Assert.Empty(Extensions.Chunk(source, 2));
     }
 
     private static IEnumerable<int> NoItems()
@@ -170,6 +190,51 @@ public sealed class TableOptionsTests
         };
 
         Assert.Equal(value, options.TransactionChunkSize);
+    }
+}
+
+public sealed class ITakenTableQueryableExtensionsTests
+{
+    private sealed class UnsupportedTakenTable : ITakenTableQueryable<UnsupportedEntity>
+    {
+        public IAsyncEnumerator<UnsupportedEntity> GetAsyncEnumerator(CancellationToken cancellationToken = default)
+            => throw new NotImplementedException();
+
+        public Task<int> BatchDeleteAsync(CancellationToken token = default) => throw new NotImplementedException();
+
+        public Task<int> BatchDeleteTransactionAsync(CancellationToken token = default) => throw new NotImplementedException();
+
+        public ISelectedTakenTableQueryable<UnsupportedEntity> SelectFields<TResult>(Expression<Func<UnsupportedEntity, TResult>> selector)
+            => throw new NotImplementedException();
+
+        public ITakenTableQueryable<UnsupportedEntity> Where(Expression<Func<UnsupportedEntity, bool>> predicate)
+            => throw new NotImplementedException();
+
+        public ITakenTableQueryable<UnsupportedEntity> ExistsIn<TElement>(Expression<Func<UnsupportedEntity, TElement>> predicate, IEnumerable<TElement> elements)
+            => throw new NotImplementedException();
+
+        public ITakenTableQueryable<UnsupportedEntity> NotExistsIn<TElement>(Expression<Func<UnsupportedEntity, TElement>> predicate, IEnumerable<TElement> elements)
+            => throw new NotImplementedException();
+    }
+
+    public sealed class UnsupportedEntity : ITableEntity
+    {
+        public string PartitionKey { get; set; } = string.Empty;
+        public string RowKey { get; set; } = string.Empty;
+        public DateTimeOffset? Timestamp { get; set; }
+        public ETag ETag { get; set; }
+    }
+
+    [Fact]
+    public void Select_UnsupportedTableType_ThrowsNotSupportedWithSelectMessage()
+    {
+        UnsupportedTakenTable table = new();
+
+        NotSupportedException exception = Assert.Throws<NotSupportedException>(() =>
+            ITakenTableQueryableExtensions.Select(table, x => x.RowKey));
+
+        Assert.Contains("Select", exception.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("BatchUpdateTransactionAsync", exception.Message, StringComparison.Ordinal);
     }
 }
 
@@ -264,10 +329,18 @@ public sealed class LinqHelpersTests
         => Assert.ThrowsAsync<InvalidOperationException>(() =>
             TableStorage.Linq.Helpers.SingleAsync(ToAsync(Array.Empty<string>()), TestContext.Current.CancellationToken));
 
-    [Fact(Skip = "Known bug: Helpers.SingleAsync<int> on an empty sequence returns default instead of throwing, because the null check cannot detect value types.")]
+    [Fact]
     public Task SingleAsync_ValueTypeNoItems_Throws()
         => Assert.ThrowsAsync<InvalidOperationException>(() =>
             TableStorage.Linq.Helpers.SingleAsync(ToAsync(Array.Empty<int>()), TestContext.Current.CancellationToken));
+
+    [Fact]
+    public async Task SingleAsync_ValueTypeZeroItem_ReturnsZero()
+    {
+        int result = await TableStorage.Linq.Helpers.SingleAsync(ToAsync(0), TestContext.Current.CancellationToken);
+
+        Assert.Equal(0, result);
+    }
 
     [Fact]
     public async Task SingleAsync_MoreThanOneItem_Throws()
@@ -290,6 +363,19 @@ public sealed class LinqHelpersTests
     public Task FirstAsync_EmptySequence_Throws()
         => Assert.ThrowsAsync<InvalidOperationException>(() =>
             TableStorage.Linq.Helpers.FirstAsync(ToAsync(Array.Empty<string>()), TestContext.Current.CancellationToken));
+
+    [Fact]
+    public Task FirstAsync_ValueTypeEmptySequence_Throws()
+        => Assert.ThrowsAsync<InvalidOperationException>(() =>
+            TableStorage.Linq.Helpers.FirstAsync(ToAsync(Array.Empty<int>()), TestContext.Current.CancellationToken));
+
+    [Fact]
+    public async Task FirstAsync_ValueTypeZeroItem_ReturnsZero()
+    {
+        int result = await TableStorage.Linq.Helpers.FirstAsync(ToAsync(0), TestContext.Current.CancellationToken);
+
+        Assert.Equal(0, result);
+    }
 
     [Fact]
     public async Task SingleOrDefaultAsync_NoItems_ReturnsDefault()

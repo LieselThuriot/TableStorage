@@ -8,10 +8,13 @@ internal static class Extensions
     {
         return source switch
         {
+            ICollection<T> genericCollection when genericCollection.Count == 0 => [],
             ICollection<T> genericCollection when genericCollection.Count <= size => [source],
+            ICollection collection when collection.Count == 0 => [],
             ICollection collection when collection.Count <= size => [source],
+            IReadOnlyCollection<T> readOnlyGenericCollection when readOnlyGenericCollection.Count == 0 => [],
             IReadOnlyCollection<T> readOnlyGenericCollection when readOnlyGenericCollection.Count <= size => [source],
-            T[] array => array.Length != 0 ? ArrayChunkIterator(array, size) : [],
+            T[] array => ArrayChunkIterator(array, size),
             _ => EnumerableChunkIterator(source, size)
         };
     }

@@ -100,7 +100,7 @@ internal sealed class BlobQueryVisitor(ModelInfo modelInfo, IEnumerable<string> 
         if (node.Left is not BinaryExpression && node.Right is not BinaryExpression)
         {
             bool success = TryGetFilterFor(node.Left, node.Right, node.NodeType, out string? filter) ||
-                            TryGetFilterFor(node.Right, node.Left, node.NodeType, out filter);
+                            TryGetFilterFor(node.Right, node.Left, FlipOperand(node.NodeType), out filter);
 
             if (success)
             {
@@ -150,41 +150,46 @@ internal sealed class BlobQueryVisitor(ModelInfo modelInfo, IEnumerable<string> 
 
     private bool TryGetFilterFor(Expression left, Expression right, ExpressionType type, out string? filter)
     {
-        if (left is MemberExpression { Expression: ParameterExpression or UnaryExpression { NodeType: ExpressionType.Convert } } member)
+        if (TryUnwrapMember(left, out MemberExpression member, out Type? enumType) &&
+            member.Expression is ParameterExpression or UnaryExpression { NodeType: ExpressionType.Convert })
         {
-            if (member.Member.Name == _partitionKeyName || member.Member.Name is nameof(IBlobEntity.PartitionKey))
-            {
-                string? value = GetValue(right)?.ToString();
-                if (value is not null)
-                {
-                    string sqlOperand = ToSqlOperand(type);
-                    filter = $"partition {sqlOperand} '{EscapeTagLiteral(value)}'";
-                    Tags.Set("partition", value, sqlOperand);
-                    return true;
-                }
-            }
-            else if (member.Member.Name == _rowKeyName || member.Member.Name is nameof(IBlobEntity.RowKey))
-            {
-                string? value = GetValue(right)?.ToString();
-                if (value is not null)
-                {
-                    string sqlOperand = ToSqlOperand(type);
-                    filter = $"row {sqlOperand} '{EscapeTagLiteral(value)}'";
-                    Tags.Set("row", value, sqlOperand);
-                    return true;
-                }
-            }
-            else if (_tags.Contains(member.Member.Name))
-            {
-                string? value = GetValue(right)?.ToString();
-                if (value is not null)
-                {
-                    string sqlOperand = ToSqlOperand(type);
-                    filter = $"""
-                    "{member.Member.Name}" {sqlOperand} '{EscapeTagLiteral(value)}'
-                    """;
+            bool isPartition = member.Member.Name == _partitionKeyName || member.Member.Name is nameof(IBlobEntity.PartitionKey);
+            bool isRow = !isPartition && (member.Member.Name == _rowKeyName || member.Member.Name is nameof(IBlobEntity.RowKey));
+            bool isTag = !isPartition && !isRow && _tags.Contains(member.Member.Name);
 
-                    Tags.Set(member.Member.Name, value, sqlOperand);
+            if (isPartition || isRow || isTag)
+            {
+                if (enumType is not null && type is not (ExpressionType.Equal or ExpressionType.NotEqual))
+                {
+                    _error = true;
+                    _simpleFilter = false;
+                    TagOnlyFilter = false;
+                    filter = null;
+                    return false;
+                }
+
+                string? value = GetTagValue(right, enumType);
+                if (value is not null)
+                {
+                    string sqlOperand = ToSqlOperand(type);
+                    if (isPartition)
+                    {
+                        filter = $"partition {sqlOperand} '{EscapeTagLiteral(value)}'";
+                        Tags.Set("partition", value, sqlOperand);
+                    }
+                    else if (isRow)
+                    {
+                        filter = $"row {sqlOperand} '{EscapeTagLiteral(value)}'";
+                        Tags.Set("row", value, sqlOperand);
+                    }
+                    else
+                    {
+                        filter = $"""
+                        "{member.Member.Name}" {sqlOperand} '{EscapeTagLiteral(value)}'
+                        """;
+                        Tags.Set(member.Member.Name, value, sqlOperand);
+                    }
+
                     return true;
                 }
             }
@@ -199,6 +204,41 @@ internal sealed class BlobQueryVisitor(ModelInfo modelInfo, IEnumerable<string> 
         return false;
     }
 
+    private static bool TryUnwrapMember(Expression expression, out MemberExpression member, out Type? enumType)
+    {
+        if (expression is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Operand: MemberExpression convertedMember })
+        {
+            Type underlying = Nullable.GetUnderlyingType(convertedMember.Type) ?? convertedMember.Type;
+            if (underlying.IsEnum)
+            {
+                member = convertedMember;
+                enumType = underlying;
+                return true;
+            }
+        }
+
+        if (expression is MemberExpression directMember)
+        {
+            Type underlying = Nullable.GetUnderlyingType(directMember.Type) ?? directMember.Type;
+            member = directMember;
+            enumType = underlying.IsEnum ? underlying : null;
+            return true;
+        }
+
+        member = null!;
+        enumType = null;
+        return false;
+    }
+
+    private static ExpressionType FlipOperand(ExpressionType type) => type switch
+    {
+        ExpressionType.LessThan => ExpressionType.GreaterThan,
+        ExpressionType.LessThanOrEqual => ExpressionType.GreaterThanOrEqual,
+        ExpressionType.GreaterThan => ExpressionType.LessThan,
+        ExpressionType.GreaterThanOrEqual => ExpressionType.LessThanOrEqual,
+        _ => type,
+    };
+
     private static string EscapeTagLiteral(string value)
 #if NET
         => value.Replace("'", "''", StringComparison.Ordinal);
@@ -206,8 +246,41 @@ internal sealed class BlobQueryVisitor(ModelInfo modelInfo, IEnumerable<string> 
         => value.Replace("'", "''");
 #endif
 
-    private object? GetValue(Expression node)
+    private string? GetTagValue(Expression node, Type? enumType)
     {
+        object? value = GetValue(node, enumType);
+        if (value is null)
+        {
+            return null;
+        }
+
+        if (enumType is not null)
+        {
+            if (value.GetType() == enumType)
+            {
+                return value.ToString();
+            }
+
+            if (value.GetType() == Enum.GetUnderlyingType(enumType))
+            {
+                return Enum.ToObject(enumType, value).ToString();
+            }
+
+            _error = true;
+            return null;
+        }
+
+        return value.ToString();
+    }
+
+    private object? GetValue(Expression node, Type? enumType)
+    {
+        while (node is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } unary &&
+               IsLosslessConvert(unary, enumType))
+        {
+            node = unary.Operand;
+        }
+
         if (ExpressionEvaluator.TryGetValue(node, out object? value))
         {
             return value;
@@ -215,6 +288,33 @@ internal sealed class BlobQueryVisitor(ModelInfo modelInfo, IEnumerable<string> 
 
         _error = true;
         return null;
+    }
+
+    private static bool IsLosslessConvert(UnaryExpression unary, Type? enumType)
+    {
+        Type from = unary.Operand.Type;
+        Type to = unary.Type;
+
+        if (from == to || Nullable.GetUnderlyingType(to) == from)
+        {
+            return true;
+        }
+
+        if (enumType is not null)
+        {
+            Type underlying = Enum.GetUnderlyingType(enumType);
+            Type fromNonNullable = Nullable.GetUnderlyingType(from) ?? from;
+            Type toNonNullable = Nullable.GetUnderlyingType(to) ?? to;
+            bool fromIsNullable = Nullable.GetUnderlyingType(from) is not null;
+            bool toIsNullable = Nullable.GetUnderlyingType(to) is not null;
+
+            if (fromNonNullable == enumType && toNonNullable == underlying && (!fromIsNullable || toIsNullable))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private string ToSqlOperand(ExpressionType type)
