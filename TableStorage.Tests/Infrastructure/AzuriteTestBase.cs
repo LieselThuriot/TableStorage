@@ -1,4 +1,4 @@
-using Azure.Data.Tables;
+using Azure;
 using Microsoft.Extensions.DependencyInjection;
 using TableStorage.Tests.Contexts;
 
@@ -7,130 +7,140 @@ namespace TableStorage.Tests.Infrastructure;
 /// <summary>
 /// xUnit collection fixture for sharing Azurite container across tests
 /// </summary>
-public class AzuriteFixture : IAsyncLifetime
+public sealed class AzuriteFixture : IAsyncLifetime
 {
+    public const string DevelopmentStorageConnectionString = "UseDevelopmentStorage=true";
+
 #if TestContainers
     private AzuriteContainer? _azuriteContainer;
 #endif
 
-    public string ConnectionString { get; private set; } = "UseDevelopmentStorage=true";
+    public string ConnectionString { get; private set; } = DevelopmentStorageConnectionString;
 
+#if TestContainers
     public async ValueTask InitializeAsync()
     {
-#if TestContainers
         _azuriteContainer = new AzuriteBuilder("mcr.microsoft.com/azure-storage/azurite:latest").Build();
 
         await _azuriteContainer.StartAsync(TestContext.Current.CancellationToken);
         ConnectionString = _azuriteContainer.GetConnectionString();
-#endif
     }
 
     public async ValueTask DisposeAsync()
     {
-#if TestContainers
         if (_azuriteContainer is not null)
         {
             await _azuriteContainer.DisposeAsync();
         }
-#endif
     }
+#else
+    public ValueTask InitializeAsync() => ValueTask.CompletedTask;
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+#endif
 }
 
 /// <summary>
 /// xUnit collection definition to share Azurite fixture
 /// </summary>
-[CollectionDefinition("Azurite Collection")]
-public class AzuriteCollection : ICollectionFixture<AzuriteFixture>;
+[CollectionDefinition(CollectionName)]
+public sealed class AzuriteCollection : ICollectionFixture<AzuriteFixture>
+{
+    public const string CollectionName = "Azurite Collection";
+}
+
+/// <summary>
+/// Lightweight base class for tests that share the Azurite collection fixture
+/// </summary>
+[Collection(AzuriteCollection.CollectionName)]
+public abstract class AzuriteCollectionTestBase(AzuriteFixture azuriteFixture) : IAsyncLifetime
+{
+    private readonly List<ServiceProvider> _serviceProviders = [];
+
+    protected AzuriteFixture AzuriteFixture { get; } = azuriteFixture;
+    protected string ConnectionString => AzuriteFixture.ConnectionString;
+
+    public virtual ValueTask InitializeAsync() => ValueTask.CompletedTask;
+
+    public virtual async ValueTask DisposeAsync()
+    {
+        foreach (ServiceProvider provider in _serviceProviders)
+        {
+            await provider.DisposeAsync();
+        }
+
+        _serviceProviders.Clear();
+    }
+
+    protected ServiceProvider BuildServiceProvider(Action<IServiceCollection> configureServices)
+    {
+        ServiceCollection services = new();
+        configureServices(services);
+        ServiceProvider provider = services.BuildServiceProvider();
+        _serviceProviders.Add(provider);
+        return provider;
+    }
+
+    protected T Resolve<T>(Action<IServiceCollection> configureServices) where T : notnull
+        => BuildServiceProvider(configureServices).GetRequiredService<T>();
+}
 
 /// <summary>
 /// Base class for tests that need access to Azurite and the TableStorage context
 /// </summary>
-[Collection("Azurite Collection")]
-public abstract class AzuriteTestBase(AzuriteFixture azuriteFixture) : IAsyncLifetime
+public abstract class AzuriteTestBase(AzuriteFixture azuriteFixture) : AzuriteCollectionTestBase(azuriteFixture)
 {
-    protected AzuriteFixture AzuriteFixture { get; } = azuriteFixture;
     protected MyTableContext Context { get; private set; } = null!;
-    private ServiceProvider? _serviceProvider;
 
-    public virtual ValueTask InitializeAsync()
+    public override ValueTask InitializeAsync()
     {
-        var services = new ServiceCollection();
-
-        services.AddMyTableContext(AzuriteFixture.ConnectionString,
-            configure: x =>
-            {
-                x.CreateTableIfNotExists = CreateIfNotExistsMode.Once;
-            },
-            configureBlobs: x =>
-            {
-                x.CreateContainerIfNotExists = CreateIfNotExistsMode.Once;
-                x.Serializer = new HybridSerializer();
-                x.EnableCompilationAtRuntime();
-            });
-
-        _serviceProvider = services.BuildServiceProvider();
-        Context = _serviceProvider.GetRequiredService<MyTableContext>();
+        Context = Resolve<MyTableContext>(services =>
+            services.AddMyTableContext(ConnectionString,
+                configure: x =>
+                {
+                    x.CreateTableIfNotExists = CreateIfNotExistsMode.Once;
+                },
+                configureBlobs: x =>
+                {
+                    x.CreateContainerIfNotExists = CreateIfNotExistsMode.Once;
+                    x.Serializer = new HybridSerializer();
+                    x.EnableCompilationAtRuntime();
+                }));
 
         // Clean up any existing data before each test
         return CleanupAllTables();
     }
 
-    public virtual async ValueTask DisposeAsync()
-    {
-        if (_serviceProvider is not null)
-        {
-            await _serviceProvider.DisposeAsync();
-        }
-    }
-
     protected async ValueTask CleanupAllTables()
     {
-        await CleanTable(Context.Models1);
-        await CleanTable(Context.Models2);
-        await CleanTable(Context.Models3);
-        await CleanTable(Context.Models4);
-        await CleanTable(Context.Models5);
-        await CleanBlobs(Context.Models1Blob);
-        await CleanBlobs(Context.Models4Blob);
-        await CleanBlobs(Context.Models2Blob);
-        await CleanAppendBlobs(Context.Models5Blob);
-        await CleanAppendBlobs(Context.Models5BlobInJson);
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
 
-        static async ValueTask CleanTable<T>(TableSet<T> tableSet) where T : class, ITableEntity, new()
+        await TryDeleteAllAsync(() => Context.Models1.Where(_ => true).BatchDeleteAsync(cancellationToken));
+        await TryDeleteAllAsync(() => Context.Models2.Where(_ => true).BatchDeleteAsync(cancellationToken));
+        await TryDeleteAllAsync(() => Context.Models3.Where(_ => true).BatchDeleteAsync(cancellationToken));
+        await TryDeleteAllAsync(() => Context.Models4.Where(_ => true).BatchDeleteAsync(cancellationToken));
+        await TryDeleteAllAsync(() => Context.Models5.Where(_ => true).BatchDeleteAsync(cancellationToken));
+        await TryDeleteAllAsync(() => Context.Models1Blob.Where(_ => true).BatchDeleteAsync(cancellationToken));
+        await TryDeleteAllAsync(() => Context.Models4Blob.Where(_ => true).BatchDeleteAsync(cancellationToken));
+        await TryDeleteAllAsync(() => Context.Models2Blob.Where(_ => true).BatchDeleteAsync(cancellationToken));
+        await TryDeleteAllAsync(() => Context.Models5Blob.Where(_ => true).BatchDeleteAsync(cancellationToken));
+        await TryDeleteAllAsync(() => Context.Models5BlobInJson.Where(_ => true).BatchDeleteAsync(cancellationToken));
+        await TryDeleteAllAsync(() => Context.ModelBothKeysInBase.Where(_ => true).BatchDeleteAsync(cancellationToken));
+        await TryDeleteAllAsync(() => Context.ModelPartitionKeyInBase.Where(_ => true).BatchDeleteAsync(cancellationToken));
+        await TryDeleteAllAsync(() => Context.ModelRowKeyInBase.Where(_ => true).BatchDeleteAsync(cancellationToken));
+        await TryDeleteAllAsync(() => Context.ModelNoKeysInBase.Where(_ => true).BatchDeleteAsync(cancellationToken));
+        await TryDeleteAllAsync(() => Context.ModelBothKeysInBaseWithPartial.Where(_ => true).BatchDeleteAsync(cancellationToken));
+        await TryDeleteAllAsync(() => Context.ModelBothKeysInBaseWithOverride.Where(_ => true).BatchDeleteAsync(cancellationToken));
+
+        static async ValueTask TryDeleteAllAsync(Func<Task<int>> deleteAsync)
         {
             try
             {
-                await tableSet.Where(_ => true).BatchDeleteAsync(TestContext.Current.CancellationToken);
+                await deleteAsync();
             }
-            catch
+            catch (RequestFailedException ex) when (ex.Status == 404)
             {
-                // Ignore errors during cleanup
-            }
-        }
-
-        static async ValueTask CleanBlobs<T>(BlobSet<T> tableSet)
-            where T : IBlobEntity
-        {
-            try
-            {
-                await tableSet.Where(_ => true).BatchDeleteAsync(TestContext.Current.CancellationToken);
-            }
-            catch
-            {
-                // Ignore errors during cleanup
-            }
-        }
-
-        static async ValueTask CleanAppendBlobs<T>(AppendBlobSet<T> tableSet)
-            where T : IBlobEntity
-        {
-            try
-            {
-                await tableSet.Where(_ => true).BatchDeleteAsync(TestContext.Current.CancellationToken);
-            }
-            catch
-            {
-                // Ignore errors during cleanup
+                // Table or container has not been created yet.
             }
         }
     }

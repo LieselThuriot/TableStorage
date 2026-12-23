@@ -1,4 +1,3 @@
-using System.ComponentModel.DataAnnotations.Schema;
 using Azure;
 using Azure.Data.Tables;
 using Microsoft.EntityFrameworkCore;
@@ -10,390 +9,23 @@ using TableStorage.Blobs.EntityFrameworkCore;
 using TableStorage.EntityFrameworkCore;
 using TableStorage.EntityFrameworkCore.Metadata;
 using TableStorage.EntityFrameworkCore.Storage;
+using TableStorage.Tests.Infrastructure;
 
 namespace TableStorage.Tests.EntityFrameworkCore;
 
-public enum EfOrderStatus
+public sealed class TableStorageModelTests
 {
-    Pending,
-    Shipped,
-    Delivered
-}
-
-[TableSet]
-public partial class EfStandardEntity
-{
-    public string? Name { get; set; }
-    public bool IsActive { get; set; }
-    public int Quantity { get; set; }
-    public long TotalTicks { get; set; }
-    public double Score { get; set; }
-    public DateTime CreatedUtc { get; set; }
-    public DateTimeOffset UpdatedUtc { get; set; }
-    public Guid CorrelationId { get; set; }
-    public byte[]? RawBytes { get; set; }
-    public BinaryData? Payload { get; set; }
-    public int? OptionalQuantity { get; set; }
-    public DateTimeOffset? OptionalDate { get; set; }
-}
-
-[TableSet]
-public partial class EfEntityWithIdProperty
-{
-    public string? Id { get; set; }
-    public string? Title { get; set; }
-}
-
-[TableSet(PartitionKey = nameof(TenantId), RowKey = nameof(OrderId))]
-public partial class EfAliasedKeyEntity
-{
-    public string? Description { get; set; }
-}
-
-[TableSet(TrackChanges = true)]
-public partial class EfTrackedEntity
-{
-    public partial string? Title { get; set; }
-    public partial int Views { get; set; }
-}
-
-[TableSet]
-public partial class EfConvertedEntity
-{
-    public EfOrderStatus Status { get; set; }
-    public EfOrderStatus? OptionalStatus { get; set; }
-    public decimal Price { get; set; }
-    public decimal? Discount { get; set; }
-}
-
-[TableSet(DisableTables = true, SupportBlobs = true)]
-public partial class EfDisabledTablesEntity
-{
-    public string? Data { get; set; }
-}
-
-public sealed class EfPlainPocoEntity
-{
-    public string? Id { get; set; }
-    public string? Name { get; set; }
-}
-
-[TableSet(SupportBlobs = true)]
-[TableStorage("ClassAttrTable")]
-public partial class EfClassTableStorageEntity
-{
-    public string? Name { get; set; }
-}
-
-[TableSet]
-[Table("StandardDataAnnotationTable")]
-public partial class EfClassDataAnnotationTableEntity
-{
-    public string? Name { get; set; }
-}
-
-[TableSet(SupportBlobs = true)]
-[BlobContainer]
-public partial class EfClassBlobDefaultEntity
-{
-    public string? Name { get; set; }
-}
-
-[TableSet(SupportBlobs = true)]
-[BlobContainer("class-blob-container")]
-public partial class EfClassBlobNamedEntity
-{
-    public string? Name { get; set; }
-}
-
-[TableSet(SupportBlobs = true)]
-[AppendBlobContainer]
-public partial class EfClassAppendBlobDefaultEntity
-{
-    public string? Name { get; set; }
-}
-
-[TableSet(SupportBlobs = true)]
-[AppendBlobContainer("class-append-container")]
-public partial class EfClassAppendBlobNamedEntity
-{
-    public string? Name { get; set; }
-}
-
-[TableSet(SupportBlobs = true)]
-public partial class EfDualPurposeEntity
-{
-    public string? Name { get; set; }
-}
-
-[TableSet(SupportBlobs = true)]
-public partial class EfPropBlobDefaultEntity
-{
-    public string? Name { get; set; }
-}
-
-[TableSet(SupportBlobs = true)]
-public partial class EfPropBlobNamedEntity
-{
-    public string? Name { get; set; }
-}
-
-[TableSet(SupportBlobs = true)]
-public partial class EfPropAppendBlobDefaultEntity
-{
-    public string? Name { get; set; }
-}
-
-[TableSet(SupportBlobs = true)]
-public partial class EfPropAppendBlobNamedEntity
-{
-    public string? Name { get; set; }
-}
-
-[TableSet(SupportBlobs = true)]
-[TableStorage("ClassTableForOverride")]
-public partial class EfClassTableOverriddenByBlobPropEntity
-{
-    public string? Name { get; set; }
-}
-
-[TableSet(SupportBlobs = true)]
-[BlobContainer("class-blob-for-override")]
-public partial class EfClassBlobOverriddenByTablePropEntity
-{
-    public string? Name { get; set; }
-}
-
-public abstract class EfTphBaseRecord
-{
-    public string PartitionKey { get; set; } = string.Empty;
-    public string RowKey { get; set; } = string.Empty;
-    public string? CreatedBy { get; set; }
-}
-
-[TableSet(PartitionKey = nameof(PartitionKey), RowKey = nameof(RowKey))]
-public partial class EfTphCustomer : EfTphBaseRecord
-{
-    public string? CustomerName { get; set; }
-}
-
-[TableSet(PartitionKey = nameof(PartitionKey), RowKey = nameof(RowKey))]
-public partial class EfTphOrder : EfTphBaseRecord
-{
-    public double TotalAmount { get; set; }
-}
-
-public sealed class EfTphUnattributedDerived : EfTphBaseRecord
-{
-    public string? Note { get; set; }
-}
-
-public abstract class EfTphAliasedBaseRecord
-{
-    public string TenantId { get; set; } = string.Empty;
-    public string RecordId { get; set; } = string.Empty;
-    public string? CreatedBy { get; set; }
-}
-
-[TableSet(PartitionKey = nameof(TenantId), RowKey = nameof(RecordId))]
-public partial class EfTphAliasedCustomer : EfTphAliasedBaseRecord
-{
-    public string? Name { get; set; }
-}
-
-[TableSet(PartitionKey = nameof(TenantId), RowKey = nameof(RecordId))]
-public partial class EfTphAliasedOrder : EfTphAliasedBaseRecord
-{
-    public double Total { get; set; }
-}
-
-[TableSet(PartitionKey = "OrgId", RowKey = nameof(RecordId))]
-public partial class EfTphConflictingKeyOrder : EfTphAliasedBaseRecord
-{
-    public double Total { get; set; }
-}
-
-[TableDerivedType<EfTphClassAttrCustomer>]
-[TableDerivedType(typeof(EfTphClassAttrOrder), "custom-order")]
-public abstract class EfTphClassAttrBaseRecord
-{
-    public string PartitionKey { get; set; } = string.Empty;
-    public string RowKey { get; set; } = string.Empty;
-}
-
-[TableSet(PartitionKey = nameof(PartitionKey), RowKey = nameof(RowKey))]
-public partial class EfTphClassAttrCustomer : EfTphClassAttrBaseRecord
-{
-    public string? Name { get; set; }
-}
-
-[TableSet(PartitionKey = nameof(PartitionKey), RowKey = nameof(RowKey))]
-public partial class EfTphClassAttrOrder : EfTphClassAttrBaseRecord
-{
-    public double Total { get; set; }
-}
-
-[TableDiscriminator(TableDiscriminatorMode.RowKey)]
-[TableDerivedType<EfTphRowKeyAttrCustomer>("CUST")]
-[TableDerivedType<EfTphRowKeyAttrOrder>("ORD")]
-public abstract class EfTphRowKeyAttrBaseRecord
-{
-    public string TenantId { get; set; } = string.Empty;
-    public string KindKey { get; set; } = string.Empty;
-}
-
-[TableSet(PartitionKey = nameof(TenantId), RowKey = nameof(KindKey))]
-public partial class EfTphRowKeyAttrCustomer : EfTphRowKeyAttrBaseRecord
-{
-    public string? Name { get; set; }
-}
-
-[TableSet(PartitionKey = nameof(TenantId), RowKey = nameof(KindKey))]
-public partial class EfTphRowKeyAttrOrder : EfTphRowKeyAttrBaseRecord
-{
-    public double Total { get; set; }
-}
-
-[TableDiscriminator(TableDiscriminatorMode.PartitionKey)]
-[TableDerivedType<EfTphPartitionKeyAttrCustomer>]
-[TableDerivedType<EfTphPartitionKeyAttrOrder>]
-public abstract class EfTphPartitionKeyAttrBaseRecord
-{
-    public string TenantId { get; set; } = string.Empty;
-    public string RecordId { get; set; } = string.Empty;
-}
-
-[TableSet(PartitionKey = nameof(TenantId), RowKey = nameof(RecordId))]
-public partial class EfTphPartitionKeyAttrCustomer : EfTphPartitionKeyAttrBaseRecord
-{
-    public string? Name { get; set; }
-}
-
-[TableSet(PartitionKey = nameof(TenantId), RowKey = nameof(RecordId))]
-public partial class EfTphPartitionKeyAttrOrder : EfTphPartitionKeyAttrBaseRecord
-{
-    public double Total { get; set; }
-}
-
-[TableDiscriminator("Kind")]
-[TableDerivedType<EfTphCustomColAttrCustomer>("C")]
-[TableDerivedType<EfTphCustomColAttrOrder>("O")]
-public abstract class EfTphCustomColAttrBaseRecord
-{
-    public string PartitionKey { get; set; } = string.Empty;
-    public string RowKey { get; set; } = string.Empty;
-}
-
-[TableSet(PartitionKey = nameof(PartitionKey), RowKey = nameof(RowKey))]
-public partial class EfTphCustomColAttrCustomer : EfTphCustomColAttrBaseRecord
-{
-    public string? Name { get; set; }
-}
-
-[TableSet(PartitionKey = nameof(PartitionKey), RowKey = nameof(RowKey))]
-public partial class EfTphCustomColAttrOrder : EfTphCustomColAttrBaseRecord
-{
-    public double Total { get; set; }
-}
-
-[TableDerivedType<EfStandardEntity>]
-public abstract class EfTphInvalidDerivedAttrBaseRecord
-{
-    public string PartitionKey { get; set; } = string.Empty;
-    public string RowKey { get; set; } = string.Empty;
-}
-
-[TableDerivedType<EfTphSelfDerivedAttrBaseRecord>]
-public abstract class EfTphSelfDerivedAttrBaseRecord
-{
-    public string PartitionKey { get; set; } = string.Empty;
-    public string RowKey { get; set; } = string.Empty;
-}
-
-public class TableStorageModelTests
-{
-    private const string DevConnectionString = "UseDevelopmentStorage=true";
-
-    private sealed class StandardTestDbContext(DbContextOptions<StandardTestDbContext> options) : DbContext(options)
-    {
-        public DbSet<EfStandardEntity> StandardEntities => Set<EfStandardEntity>();
-        public DbSet<EfEntityWithIdProperty> EntitiesWithId => Set<EfEntityWithIdProperty>();
-        public DbSet<EfAliasedKeyEntity> AliasedEntities => Set<EfAliasedKeyEntity>();
-        public DbSet<EfTrackedEntity> TrackedEntities => Set<EfTrackedEntity>();
-
-        protected override void OnModelCreating(ModelBuilder modelBuilder)
-        {
-            modelBuilder.Entity<EfStandardEntity>();
-        }
-    }
-
-    private sealed class CustomTableNameDbContext(DbContextOptions<CustomTableNameDbContext> options) : DbContext(options)
-    {
-        public DbSet<EfStandardEntity> StandardEntities => Set<EfStandardEntity>();
-        public DbSet<EfTrackedEntity> TrackedEntities => Set<EfTrackedEntity>();
-
-        protected override void OnModelCreating(ModelBuilder modelBuilder)
-        {
-            modelBuilder.Entity<EfStandardEntity>().ToTableStorage("CustomStandardTable");
-            modelBuilder.Entity(typeof(EfTrackedEntity)).ToTableStorage("CustomTrackedTable");
-        }
-    }
-
-    private sealed class NoDbSetDbContext(DbContextOptions<NoDbSetDbContext> options) : DbContext(options)
-    {
-        protected override void OnModelCreating(ModelBuilder modelBuilder)
-        {
-            modelBuilder.Entity<EfStandardEntity>();
-        }
-    }
-
-    private sealed class PlainPocoDbContext(DbContextOptions<PlainPocoDbContext> options) : DbContext(options)
-    {
-        public DbSet<EfPlainPocoEntity> PlainEntities => Set<EfPlainPocoEntity>();
-    }
-
-    private sealed class DisabledTablesDbContext(DbContextOptions<DisabledTablesDbContext> options) : DbContext(options)
-    {
-        public DbSet<EfDisabledTablesEntity> DisabledEntities => Set<EfDisabledTablesEntity>();
-    }
-
-    private sealed class WrongKeyDbContext(DbContextOptions<WrongKeyDbContext> options) : DbContext(options)
-    {
-        public DbSet<EfStandardEntity> StandardEntities => Set<EfStandardEntity>();
-
-        protected override void OnModelCreating(ModelBuilder modelBuilder)
-        {
-            modelBuilder.Entity<EfStandardEntity>().HasKey(e => e.Name);
-        }
-    }
-
-    private sealed class ConversionDbContext(DbContextOptions<ConversionDbContext> options) : DbContext(options)
-    {
-        public DbSet<EfConvertedEntity> ConvertedEntities => Set<EfConvertedEntity>();
-
-        protected override void OnModelCreating(ModelBuilder modelBuilder)
-        {
-            modelBuilder.Entity<EfConvertedEntity>(entity =>
-            {
-                entity.Property(e => e.Status).HasConversion<string>();
-                entity.Property(e => e.OptionalStatus).HasConversion<int>();
-                entity.Property(e => e.Price).HasConversion<double>();
-                entity.Property(e => e.Discount).HasConversion<string>();
-            });
-        }
-    }
-
     private static DbContextOptions<TContext> CreateOptions<TContext>()
         where TContext : DbContext
         => new DbContextOptionsBuilder<TContext>()
-            .UseTableStorage(DevConnectionString)
+            .UseTableStorage(AzuriteFixture.DevelopmentStorageConnectionString)
             .Options;
 
     [Fact]
     public void DbContext_ResolvesAllEfCoreServicesCleanly()
     {
         ServiceCollection services = new();
-        services.AddDbContext<StandardTestDbContext>(options => options.UseTableStorage(DevConnectionString));
+        services.AddDbContext<StandardTestDbContext>(options => options.UseTableStorage(AzuriteFixture.DevelopmentStorageConnectionString));
 
         using ServiceProvider serviceProvider = services.BuildServiceProvider(new ServiceProviderOptions
         {
@@ -592,7 +224,7 @@ public class TableStorageModelTests
 
         DbContextOptions<StandardTestDbContext> options = new DbContextOptionsBuilder<StandardTestDbContext>()
             .UseTableStorage(
-                DevConnectionString,
+                AzuriteFixture.DevelopmentStorageConnectionString,
                 tableOptions =>
                 {
                     firstCalled = true;
@@ -612,79 +244,6 @@ public class TableStorageModelTests
         Assert.True(secondCalled);
         Assert.Equal(42, clientProvider.TableOptions.PageSize);
         Assert.True(clientProvider.TableOptions.ChangesOnly);
-    }
-
-    private sealed class DualPurposeDbContext(DbContextOptions<DualPurposeDbContext> options) : DbContext(options)
-    {
-        public DbSet<EfDualPurposeEntity> DualEntities => Set<EfDualPurposeEntity>();
-    }
-
-    private sealed class TableAttributeDbContext(DbContextOptions<TableAttributeDbContext> options) : DbContext(options)
-    {
-        public DbSet<EfClassTableStorageEntity> ClassAttrTables => Set<EfClassTableStorageEntity>();
-
-        public DbSet<EfClassDataAnnotationTableEntity> DataAnnotationTables => Set<EfClassDataAnnotationTableEntity>();
-
-        [TableStorage("PropOverrideTable")]
-        public DbSet<EfClassTableOverriddenByBlobPropEntity> PropOverrideTables => Set<EfClassTableOverriddenByBlobPropEntity>();
-
-        [TableStorage]
-        public DbSet<EfStandardEntity> DefaultNamedTables => Set<EfStandardEntity>();
-    }
-
-    private sealed class MixedAttributeDbContext(DbContextOptions<MixedAttributeDbContext> options) : DbContext(options)
-    {
-        public DbSet<EfDualPurposeEntity> DefaultTableEntities => Set<EfDualPurposeEntity>();
-
-        [TableStorage("PropCustomTable")]
-        public DbSet<EfStandardEntity> PropCustomTables => Set<EfStandardEntity>();
-
-        public DbSet<EfClassDataAnnotationTableEntity> DataAnnotationTables => Set<EfClassDataAnnotationTableEntity>();
-
-        public DbSet<EfClassBlobDefaultEntity> ClassBlobDefaults => Set<EfClassBlobDefaultEntity>();
-
-        public DbSet<EfClassBlobNamedEntity> ClassBlobNamed => Set<EfClassBlobNamedEntity>();
-
-        public DbSet<EfClassAppendBlobDefaultEntity> ClassAppendDefaults => Set<EfClassAppendBlobDefaultEntity>();
-
-        public DbSet<EfClassAppendBlobNamedEntity> ClassAppendNamed => Set<EfClassAppendBlobNamedEntity>();
-
-        [BlobContainer]
-        public DbSet<EfPropBlobDefaultEntity> PropBlobDefaults => Set<EfPropBlobDefaultEntity>();
-
-        [BlobContainer("prop-custom-blob")]
-        public DbSet<EfPropBlobNamedEntity> PropBlobNamed => Set<EfPropBlobNamedEntity>();
-
-        [AppendBlobContainer]
-        public DbSet<EfPropAppendBlobDefaultEntity> PropAppendDefaults => Set<EfPropAppendBlobDefaultEntity>();
-
-        [AppendBlobContainer("prop-custom-append")]
-        public DbSet<EfPropAppendBlobNamedEntity> PropAppendNamed => Set<EfPropAppendBlobNamedEntity>();
-
-        [BlobContainer("prop-beats-class-table")]
-        public DbSet<EfClassTableOverriddenByBlobPropEntity> BlobPropOverClassTable => Set<EfClassTableOverriddenByBlobPropEntity>();
-
-        [TableStorage("PropBeatsClassBlob")]
-        public DbSet<EfClassBlobOverriddenByTablePropEntity> TablePropOverClassBlob => Set<EfClassBlobOverriddenByTablePropEntity>();
-    }
-
-    private sealed class FluentOverridesAttributesDbContext(DbContextOptions<FluentOverridesAttributesDbContext> options) : DbContext(options)
-    {
-        [BlobContainer("attr-blob")]
-        public DbSet<EfClassBlobNamedEntity> BlobOverriddenToTable => Set<EfClassBlobNamedEntity>();
-
-        [TableStorage("AttrTable")]
-        public DbSet<EfClassTableStorageEntity> TableOverriddenToBlob => Set<EfClassTableStorageEntity>();
-
-        [BlobContainer("attr-blob-2")]
-        public DbSet<EfPropBlobDefaultEntity> BlobOverriddenToAppend => Set<EfPropBlobDefaultEntity>();
-
-        protected override void OnModelCreating(ModelBuilder modelBuilder)
-        {
-            modelBuilder.Entity<EfClassBlobNamedEntity>().ToTableStorage("FluentTable");
-            modelBuilder.Entity<EfClassTableStorageEntity>().ToBlobContainer("fluent-blob");
-            modelBuilder.Entity<EfPropBlobDefaultEntity>().ToAppendBlobContainer("fluent-append");
-        }
     }
 
     [Fact]
@@ -713,7 +272,7 @@ public class TableStorageModelTests
     public void BlobOnlyContext_WithoutOnModelCreating_DefaultsSupportBlobsEntitiesToBlobKind()
     {
         DbContextOptions<DualPurposeDbContext> options = new DbContextOptionsBuilder<DualPurposeDbContext>()
-            .UseBlobStorage(DevConnectionString)
+            .UseBlobStorage(AzuriteFixture.DevelopmentStorageConnectionString)
             .Options;
 
         using DualPurposeDbContext context = new(options);
@@ -731,11 +290,11 @@ public class TableStorageModelTests
         DbContextOptionsBuilder<MixedAttributeDbContext> builder = new();
         if (tableFirst)
         {
-            builder.UseTableStorage(DevConnectionString).UseBlobStorage(DevConnectionString);
+            builder.UseTableStorage(AzuriteFixture.DevelopmentStorageConnectionString).UseBlobStorage(AzuriteFixture.DevelopmentStorageConnectionString);
         }
         else
         {
-            builder.UseBlobStorage(DevConnectionString).UseTableStorage(DevConnectionString);
+            builder.UseBlobStorage(AzuriteFixture.DevelopmentStorageConnectionString).UseTableStorage(AzuriteFixture.DevelopmentStorageConnectionString);
         }
 
         using MixedAttributeDbContext context = new(builder.Options);
@@ -797,8 +356,8 @@ public class TableStorageModelTests
     public void FluentApi_OverridesAttributeConfiguration_ForTablesBlobsAndAppendBlobs()
     {
         DbContextOptions<FluentOverridesAttributesDbContext> options = new DbContextOptionsBuilder<FluentOverridesAttributesDbContext>()
-            .UseTableStorage(DevConnectionString)
-            .UseBlobStorage(DevConnectionString)
+            .UseTableStorage(AzuriteFixture.DevelopmentStorageConnectionString)
+            .UseBlobStorage(AzuriteFixture.DevelopmentStorageConnectionString)
             .Options;
 
         using FluentOverridesAttributesDbContext context = new(options);
@@ -820,17 +379,17 @@ public class TableStorageModelTests
     public void SameDbContextType_BlobOnlyAndMixedOptions_DoNotCollideInModelCache()
     {
         DbContextOptions<DualPurposeDbContext> blobOnlyOptions = new DbContextOptionsBuilder<DualPurposeDbContext>()
-            .UseBlobStorage(DevConnectionString)
+            .UseBlobStorage(AzuriteFixture.DevelopmentStorageConnectionString)
             .Options;
 
         DbContextOptions<DualPurposeDbContext> mixedTableFirstOptions = new DbContextOptionsBuilder<DualPurposeDbContext>()
-            .UseTableStorage(DevConnectionString)
-            .UseBlobStorage(DevConnectionString)
+            .UseTableStorage(AzuriteFixture.DevelopmentStorageConnectionString)
+            .UseBlobStorage(AzuriteFixture.DevelopmentStorageConnectionString)
             .Options;
 
         DbContextOptions<DualPurposeDbContext> mixedBlobFirstOptions = new DbContextOptionsBuilder<DualPurposeDbContext>()
-            .UseBlobStorage(DevConnectionString)
-            .UseTableStorage(DevConnectionString)
+            .UseBlobStorage(AzuriteFixture.DevelopmentStorageConnectionString)
+            .UseTableStorage(AzuriteFixture.DevelopmentStorageConnectionString)
             .Options;
 
         using DualPurposeDbContext blobOnlyContext = new(blobOnlyOptions);
@@ -846,9 +405,9 @@ public class TableStorageModelTests
     public void DiScopeValidation_PassesForTableOnlyBlobOnlyAndMixedContexts()
     {
         ServiceCollection services = new();
-        services.AddDbContext<StandardTestDbContext>(options => options.UseTableStorage(DevConnectionString));
-        services.AddDbContext<DualPurposeDbContext>(options => options.UseBlobStorage(DevConnectionString));
-        services.AddDbContext<MixedAttributeDbContext>(options => options.UseBlobStorage(DevConnectionString).UseTableStorage(DevConnectionString));
+        services.AddDbContext<StandardTestDbContext>(options => options.UseTableStorage(AzuriteFixture.DevelopmentStorageConnectionString));
+        services.AddDbContext<DualPurposeDbContext>(options => options.UseBlobStorage(AzuriteFixture.DevelopmentStorageConnectionString));
+        services.AddDbContext<MixedAttributeDbContext>(options => options.UseBlobStorage(AzuriteFixture.DevelopmentStorageConnectionString).UseTableStorage(AzuriteFixture.DevelopmentStorageConnectionString));
 
         using ServiceProvider serviceProvider = services.BuildServiceProvider(new ServiceProviderOptions
         {
@@ -885,76 +444,6 @@ public class TableStorageModelTests
 
         blobEntity.SetStorageKind(null);
         Assert.True(backend.CanHandle(blobEntity));
-    }
-
-    private sealed class TphDefaultDiscriminatorDbContext(DbContextOptions<TphDefaultDiscriminatorDbContext> options) : DbContext(options)
-    {
-        public DbSet<EfTphBaseRecord> SharedRecords => Set<EfTphBaseRecord>();
-
-        protected override void OnModelCreating(ModelBuilder modelBuilder)
-        {
-            modelBuilder.Entity<EfTphCustomer>();
-            modelBuilder.Entity<EfTphOrder>();
-        }
-    }
-
-    private sealed class TphCustomShadowDiscriminatorDbContext(DbContextOptions<TphCustomShadowDiscriminatorDbContext> options) : DbContext(options)
-    {
-        public DbSet<EfTphBaseRecord> SharedRecords => Set<EfTphBaseRecord>();
-
-        protected override void OnModelCreating(ModelBuilder modelBuilder)
-        {
-            modelBuilder.Entity<EfTphBaseRecord>()
-                .HasDiscriminator<string>("Kind")
-                .HasValue<EfTphCustomer>("C")
-                .HasValue<EfTphOrder>("O");
-        }
-    }
-
-    private sealed class TphPartitionKeyDiscriminatorDbContext(DbContextOptions<TphPartitionKeyDiscriminatorDbContext> options) : DbContext(options)
-    {
-        public DbSet<EfTphBaseRecord> SharedRecords => Set<EfTphBaseRecord>();
-
-        protected override void OnModelCreating(ModelBuilder modelBuilder)
-        {
-            modelBuilder.Entity<EfTphBaseRecord>()
-                .HasDiscriminator(x => x.PartitionKey)
-                .HasValue<EfTphCustomer>(nameof(EfTphCustomer))
-                .HasValue<EfTphOrder>(nameof(EfTphOrder));
-        }
-    }
-
-    private sealed class TphInvalidDerivedDbContext(DbContextOptions<TphInvalidDerivedDbContext> options) : DbContext(options)
-    {
-        public DbSet<EfTphBaseRecord> SharedRecords => Set<EfTphBaseRecord>();
-
-        protected override void OnModelCreating(ModelBuilder modelBuilder)
-        {
-            modelBuilder.Entity<EfTphCustomer>();
-            modelBuilder.Entity<EfTphUnattributedDerived>();
-        }
-    }
-
-    private sealed class TphAliasedKeysDbContext(DbContextOptions<TphAliasedKeysDbContext> options) : DbContext(options)
-    {
-        public DbSet<EfTphAliasedBaseRecord> AliasedRecords => Set<EfTphAliasedBaseRecord>();
-
-        protected override void OnModelCreating(ModelBuilder modelBuilder)
-        {
-            modelBuilder.Entity<EfTphAliasedCustomer>();
-            modelBuilder.Entity<EfTphAliasedOrder>();
-        }
-    }
-
-    private sealed class TphConflictingKeysDbContext(DbContextOptions<TphConflictingKeysDbContext> options) : DbContext(options)
-    {
-        public DbSet<EfTphAliasedBaseRecord> AliasedRecords => Set<EfTphAliasedBaseRecord>();
-
-        protected override void OnModelCreating(ModelBuilder modelBuilder)
-        {
-            modelBuilder.Entity<EfTphAliasedCustomer>();
-            modelBuilder.Entity<EfTphConflictingKeyOrder>();
-        }
     }
 
     [Fact]
@@ -1113,62 +602,6 @@ public class TableStorageModelTests
         IEntityType entityType = context.Model.FindEntityType(typeof(EfStandardEntity))!;
 
         Assert.False(entityType.IsTphHierarchy());
-    }
-
-    private sealed class TphClassAttributesDbContext(DbContextOptions<TphClassAttributesDbContext> options) : DbContext(options)
-    {
-        public DbSet<EfTphClassAttrBaseRecord> ClassRecords => Set<EfTphClassAttrBaseRecord>();
-        public DbSet<EfTphRowKeyAttrBaseRecord> RowKeyRecords => Set<EfTphRowKeyAttrBaseRecord>();
-        public DbSet<EfTphPartitionKeyAttrBaseRecord> PartitionKeyRecords => Set<EfTphPartitionKeyAttrBaseRecord>();
-        public DbSet<EfTphCustomColAttrBaseRecord> CustomColRecords => Set<EfTphCustomColAttrBaseRecord>();
-    }
-
-    private sealed class TphDbSetAttributesDbContext(DbContextOptions<TphDbSetAttributesDbContext> options) : DbContext(options)
-    {
-        [TableDiscriminator(TableDiscriminatorMode.DollarType)]
-        [TableDerivedType<EfTphCustomer>]
-        [TableDerivedType(typeof(EfTphOrder), "dbset-order")]
-        public DbSet<EfTphBaseRecord> DollarTypeRecords => Set<EfTphBaseRecord>();
-
-        [TableDiscriminator("DbSetKind")]
-        [TableDerivedType<EfTphCustomColAttrCustomer>("PropC")]
-        public DbSet<EfTphCustomColAttrBaseRecord> OverriddenRecords => Set<EfTphCustomColAttrBaseRecord>();
-
-        [TableDiscriminator(TableDiscriminatorMode.RowKey)]
-        [TableDerivedType<EfTphAliasedCustomer>("CUST")]
-        [TableDerivedType<EfTphAliasedOrder>("ORD")]
-        public DbSet<EfTphAliasedBaseRecord> AliasedRowKeyRecords => Set<EfTphAliasedBaseRecord>();
-    }
-
-    private sealed class TphFluentOverridesAttributesDbContext(DbContextOptions<TphFluentOverridesAttributesDbContext> options) : DbContext(options)
-    {
-        [TableDiscriminator("PropKind")]
-        [TableDerivedType<EfTphCustomColAttrCustomer>("PropC")]
-        [TableDerivedType<EfTphCustomColAttrOrder>("PropO")]
-        public DbSet<EfTphCustomColAttrBaseRecord> Records => Set<EfTphCustomColAttrBaseRecord>();
-
-        protected override void OnModelCreating(ModelBuilder modelBuilder)
-        {
-            modelBuilder.Entity<EfTphCustomColAttrBaseRecord>()
-                .HasDiscriminator<string>("FluentKind")
-                .HasValue<EfTphCustomColAttrCustomer>("FluentC");
-        }
-    }
-
-    private sealed class TphInvalidClassDerivedAttrDbContext(DbContextOptions<TphInvalidClassDerivedAttrDbContext> options) : DbContext(options)
-    {
-        public DbSet<EfTphInvalidDerivedAttrBaseRecord> Records => Set<EfTphInvalidDerivedAttrBaseRecord>();
-    }
-
-    private sealed class TphSelfDerivedAttrDbContext(DbContextOptions<TphSelfDerivedAttrDbContext> options) : DbContext(options)
-    {
-        public DbSet<EfTphSelfDerivedAttrBaseRecord> Records => Set<EfTphSelfDerivedAttrBaseRecord>();
-    }
-
-    private sealed class TphInvalidDbSetDerivedAttrDbContext(DbContextOptions<TphInvalidDbSetDerivedAttrDbContext> options) : DbContext(options)
-    {
-        [TableDerivedType<EfStandardEntity>]
-        public DbSet<EfTphBaseRecord> Records => Set<EfTphBaseRecord>();
     }
 
     [Fact]

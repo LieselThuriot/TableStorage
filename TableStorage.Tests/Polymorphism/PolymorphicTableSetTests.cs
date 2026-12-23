@@ -6,150 +6,12 @@ using Microsoft.Extensions.DependencyInjection;
 using TableStorage.EntityFrameworkCore;
 using TableStorage.Tests.Infrastructure;
 
-namespace TableStorage.Tests;
+namespace TableStorage.Tests.Polymorphism;
 
-[TableDerivedType<PolyCustomer>]
-[TableDerivedType<PolyOrder>]
-public abstract partial class PolyBaseRecord
-{
-    public string PartitionKey { get; set; } = string.Empty;
-    public string RowKey { get; set; } = string.Empty;
-    public string? CreatedBy { get; set; }
-}
-
-[TableSet(PartitionKey = nameof(PartitionKey), RowKey = nameof(RowKey))]
-public partial class PolyCustomer : PolyBaseRecord
-{
-    public string? Name { get; set; }
-    public int Credit { get; set; }
-}
-
-[TableSet(PartitionKey = nameof(PartitionKey), RowKey = nameof(RowKey))]
-public partial class PolyOrder : PolyBaseRecord
-{
-    public double Total { get; set; }
-    public int Items { get; set; }
-}
-
-[TableContext]
-public partial class PolyTableContext
-{
-    public TableSet<PolyBaseRecord> Records { get; set; }
-}
-
-[TableDiscriminator(TableDiscriminatorMode.PartitionKey)]
-[TableDerivedType<PolyPartitionCustomer>]
-[TableDerivedType<PolyPartitionOrder>]
-public abstract partial class PolyPartitionBaseRecord
-{
-    public string PartitionKey { get; set; } = string.Empty;
-    public string RowKey { get; set; } = string.Empty;
-}
-
-[TableSet(PartitionKey = nameof(PartitionKey), RowKey = nameof(RowKey))]
-public partial class PolyPartitionCustomer : PolyPartitionBaseRecord
-{
-    public string? Name { get; set; }
-}
-
-[TableSet(PartitionKey = nameof(PartitionKey), RowKey = nameof(RowKey))]
-public partial class PolyPartitionOrder : PolyPartitionBaseRecord
-{
-    public double Total { get; set; }
-}
-
-[TableContext]
-public partial class PolyPartitionContext
-{
-    public TableSet<PolyPartitionBaseRecord> PartitionRecords { get; set; }
-}
-
-[TableDiscriminator(TableDiscriminatorMode.RowKey)]
-[TableDerivedType<PolyRowKeyCustomer>]
-[TableDerivedType<PolyRowKeyOrder>]
-public abstract partial class PolyRowKeyBaseRecord
-{
-    public string PartitionKey { get; set; } = string.Empty;
-    public string RowKey { get; set; } = string.Empty;
-}
-
-[TableSet(PartitionKey = nameof(PartitionKey), RowKey = nameof(RowKey))]
-public partial class PolyRowKeyCustomer : PolyRowKeyBaseRecord
-{
-    public string? Name { get; set; }
-}
-
-[TableSet(PartitionKey = nameof(PartitionKey), RowKey = nameof(RowKey))]
-public partial class PolyRowKeyOrder : PolyRowKeyBaseRecord
-{
-    public double Total { get; set; }
-}
-
-[TableContext]
-public partial class PolyRowKeyContext
-{
-    public TableSet<PolyRowKeyBaseRecord> RowKeyRecords { get; set; }
-}
-
-[TableDiscriminator("CustomKind")]
-[TableDerivedType<PolyCustomKindCustomer>("custom_val")]
-[TableDerivedType<PolyCustomKindOrder>("order_val")]
-public abstract partial class PolyCustomKindBaseRecord
-{
-    public string PartitionKey { get; set; } = string.Empty;
-    public string RowKey { get; set; } = string.Empty;
-}
-
-[TableSet(PartitionKey = nameof(PartitionKey), RowKey = nameof(RowKey))]
-public partial class PolyCustomKindCustomer : PolyCustomKindBaseRecord
-{
-    public string? Name { get; set; }
-}
-
-[TableSet(PartitionKey = nameof(PartitionKey), RowKey = nameof(RowKey))]
-public partial class PolyCustomKindOrder : PolyCustomKindBaseRecord
-{
-    public double Total { get; set; }
-}
-
-[TableContext]
-public partial class PolyCustomKindContext
-{
-    public TableSet<PolyCustomKindBaseRecord> CustomKindRecords { get; set; }
-}
-
-[TableDerivedType<PolyTrackedNote>]
-public abstract partial class PolyTrackedBaseRecord
-{
-    public string PartitionKey { get; set; } = string.Empty;
-    public string RowKey { get; set; } = string.Empty;
-}
-
-[TableSet(TrackChanges = true, PartitionKey = nameof(PartitionKey), RowKey = nameof(RowKey))]
-public partial class PolyTrackedNote : PolyTrackedBaseRecord
-{
-    public partial string? Text { get; set; }
-    public partial string? Owner { get; set; }
-}
-
-[TableContext]
-public partial class PolyTrackedContext
-{
-    public TableSet<PolyTrackedBaseRecord> TrackedRecords { get; set; }
-}
-
-public sealed class PolyEfDbContext(DbContextOptions options) : DbContext(options)
-{
-    public DbSet<PolyBaseRecord> Records => Set<PolyBaseRecord>();
-}
-
-[Collection("Azurite Collection")]
-public sealed class PolymorphicTableSetTests(AzuriteFixture azuriteFixture) : IAsyncLifetime
+public sealed class PolymorphicTableSetTests(AzuriteFixture azuriteFixture) : AzuriteCollectionTestBase(azuriteFixture)
 {
     private const string PartitionA = "tenant-a";
     private const string PartitionB = "tenant-b";
-
-    private readonly List<ServiceProvider> _providers = [];
 
     private PolyTableContext Poly { get; set; } = null!;
     private PolyPartitionContext Partition { get; set; } = null!;
@@ -157,9 +19,7 @@ public sealed class PolymorphicTableSetTests(AzuriteFixture azuriteFixture) : IA
     private PolyCustomKindContext CustomKind { get; set; } = null!;
     private PolyTrackedContext Tracked { get; set; } = null!;
 
-    private string ConnectionString => azuriteFixture.ConnectionString;
-
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
         Poly = Resolve<PolyTableContext>(s => s.AddPolyTableContext(ConnectionString, configure: ConfigureTables));
         Partition = Resolve<PolyPartitionContext>(s => s.AddPolyPartitionContext(ConnectionString, configure: ConfigureTables));
@@ -170,14 +30,10 @@ public sealed class PolymorphicTableSetTests(AzuriteFixture azuriteFixture) : IA
         await WipeAllTablesAsync();
     }
 
-    public async ValueTask DisposeAsync()
+    public override async ValueTask DisposeAsync()
     {
         await WipeAllTablesAsync();
-
-        foreach (ServiceProvider provider in _providers)
-        {
-            await provider.DisposeAsync();
-        }
+        await base.DisposeAsync();
     }
 
     private static void ConfigureTables(TableOptions options)
@@ -189,15 +45,6 @@ public sealed class PolymorphicTableSetTests(AzuriteFixture azuriteFixture) : IA
     {
         options.CreateTableIfNotExists = CreateIfNotExistsMode.Once;
         options.ChangesOnly = true;
-    }
-
-    private T Resolve<T>(Action<IServiceCollection> register) where T : notnull
-    {
-        ServiceCollection services = new();
-        register(services);
-        ServiceProvider provider = services.BuildServiceProvider();
-        _providers.Add(provider);
-        return provider.GetRequiredService<T>();
     }
 
     private async Task WipeAllTablesAsync()

@@ -1,13 +1,13 @@
 using TableStorage.Tests.Infrastructure;
 using TableStorage.Tests.Models;
 
-namespace TableStorage.Tests;
+namespace TableStorage.Tests.Tables;
 
 /// <summary>
 /// Tests for batch operations including BatchUpdate and BatchDelete transactions
 /// Covers both table storage batch operations
 /// </summary>
-public class BatchOperationTests(AzuriteFixture azuriteFixture) : AzuriteTestBase(azuriteFixture)
+public sealed class BatchOperationTests(AzuriteFixture azuriteFixture) : AzuriteTestBase(azuriteFixture)
 {
     [Fact]
     public async Task BatchDeleteTransactionAsync_ShouldDeleteMatchingEntities()

@@ -2,13 +2,13 @@ using TableStorage.Tests.Contexts;
 using TableStorage.Tests.Infrastructure;
 using TableStorage.Tests.Models;
 
-namespace TableStorage.Tests;
+namespace TableStorage.Tests.Tables;
 
 /// <summary>
 /// Tests for basic query operations including filtering, counting, and finding entities
 /// Covers both table storage and blob storage query operations
 /// </summary>
-public class QueryTests(AzuriteFixture azuriteFixture) : AzuriteTestBase(azuriteFixture)
+public sealed class QueryTests(AzuriteFixture azuriteFixture) : AzuriteTestBase(azuriteFixture)
 {
     #region Table Storage Query Tests
 

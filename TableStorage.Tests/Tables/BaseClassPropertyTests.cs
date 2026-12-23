@@ -1,9 +1,9 @@
 using TableStorage.Tests.Infrastructure;
 using TableStorage.Tests.Models;
 
-namespace TableStorage.Tests;
+namespace TableStorage.Tests.Tables;
 
-public class BaseClassPropertyTests(AzuriteFixture azuriteFixture) : AzuriteTestBase(azuriteFixture)
+public sealed class BaseClassPropertyTests(AzuriteFixture azuriteFixture) : AzuriteTestBase(azuriteFixture)
 {
     [Fact]
     public async Task ModelBothKeysInBase_ShouldNotRegenerateProperties()

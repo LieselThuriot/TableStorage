@@ -1,13 +1,13 @@
 using TableStorage.Tests.Infrastructure;
 using TableStorage.Tests.Models;
 
-namespace TableStorage.Tests;
+namespace TableStorage.Tests.Tables;
 
 /// <summary>
 /// Tests for QueryAsync with Expression&lt;Func&lt;T, bool&gt;&gt; parameter when using partition key and row key proxies
 /// Validates that the WhereVisitor correctly rewrites expressions to use actual PartitionKey and RowKey properties
 /// </summary>
-public class QueryAsyncProxyTests(AzuriteFixture azuriteFixture) : AzuriteTestBase(azuriteFixture)
+public sealed class QueryAsyncProxyTests(AzuriteFixture azuriteFixture) : AzuriteTestBase(azuriteFixture)
 {
     #region PartitionKey Proxy Tests
 

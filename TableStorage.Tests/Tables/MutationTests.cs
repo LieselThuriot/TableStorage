@@ -1,13 +1,13 @@
 using TableStorage.Tests.Infrastructure;
 using TableStorage.Tests.Models;
 
-namespace TableStorage.Tests;
+namespace TableStorage.Tests.Tables;
 
 /// <summary>
 /// Tests for mutation operations including Add, Upsert, Update, and Delete
 /// Covers both table storage and blob storage mutations
 /// </summary>
-public class MutationTests(AzuriteFixture azuriteFixture) : AzuriteTestBase(azuriteFixture)
+public sealed class MutationTests(AzuriteFixture azuriteFixture) : AzuriteTestBase(azuriteFixture)
 {
     #region Table Storage Mutation Tests
 

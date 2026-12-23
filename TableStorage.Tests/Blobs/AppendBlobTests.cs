@@ -2,12 +2,12 @@ using Azure;
 using TableStorage.Tests.Infrastructure;
 using TableStorage.Tests.Models;
 
-namespace TableStorage.Tests;
+namespace TableStorage.Tests.Blobs;
 
 /// <summary>
 /// Tests for append blob storage operations
 /// </summary>
-public class AppendBlobTests(AzuriteFixture azuriteFixture) : AzuriteTestBase(azuriteFixture)
+public sealed class AppendBlobTests(AzuriteFixture azuriteFixture) : AzuriteTestBase(azuriteFixture)
 {
     public override async ValueTask InitializeAsync()
     {

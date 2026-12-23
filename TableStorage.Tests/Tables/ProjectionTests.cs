@@ -1,13 +1,13 @@
 using TableStorage.Tests.Infrastructure;
 using TableStorage.Tests.Models;
 
-namespace TableStorage.Tests;
+namespace TableStorage.Tests.Tables;
 
 /// <summary>
 /// Tests for projection operations including SelectFields
 /// Covers both table storage and blob storage projections
 /// </summary>
-public class ProjectionTests(AzuriteFixture azuriteFixture) : AzuriteTestBase(azuriteFixture)
+public sealed class ProjectionTests(AzuriteFixture azuriteFixture) : AzuriteTestBase(azuriteFixture)
 {
     [Fact]
     public async Task SelectFields_ShouldReturnProxiedEntities()

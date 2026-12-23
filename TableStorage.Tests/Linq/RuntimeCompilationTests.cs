@@ -2,13 +2,13 @@
 using TableStorage.Tests.Infrastructure;
 using TableStorage.Tests.Models;
 
-namespace TableStorage.Tests;
+namespace TableStorage.Tests.Linq;
 
 /// <summary>
 /// Tests for runtime compilation features that require Select/expression compilation
 /// These tests are skipped when PublishAot is enabled
 /// </summary>
-public class RuntimeCompilationTests(AzuriteFixture azuriteFixture) : AzuriteTestBase(azuriteFixture)
+public sealed class RuntimeCompilationTests(AzuriteFixture azuriteFixture) : AzuriteTestBase(azuriteFixture)
 {
     [Fact]
     public async Task Select_WithAnonymousType_ShouldProjectProperties()

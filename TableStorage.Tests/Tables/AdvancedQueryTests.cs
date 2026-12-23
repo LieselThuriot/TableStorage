@@ -1,13 +1,13 @@
 using TableStorage.Tests.Infrastructure;
 using TableStorage.Tests.Models;
 
-namespace TableStorage.Tests;
+namespace TableStorage.Tests.Tables;
 
 /// <summary>
 /// Tests for advanced query operations including Distinct, Take, ExistsIn, and NotExistsIn
 /// Covers both table storage and blob storage advanced queries
 /// </summary>
-public class AdvancedQueryTests(AzuriteFixture azuriteFixture) : AzuriteTestBase(azuriteFixture)
+public sealed class AdvancedQueryTests(AzuriteFixture azuriteFixture) : AzuriteTestBase(azuriteFixture)
 {
     #region Table Storage Advanced Query Tests
 
@@ -288,13 +288,6 @@ public class AdvancedQueryTests(AzuriteFixture azuriteFixture) : AzuriteTestBase
         Assert.All(blobSearch, x => Assert.Equal("root", x.PrettyPartition));
         Assert.All(blobSearch, x => Assert.Equal("pretty2", x.PrettyRow));
         Assert.All(blobSearch, x => Assert.Equal(2, x.MyProperty1));
-    }
-#else
-    [Fact]
-    public void ExistsIn_IsDisabledForPublishAot()
-    {
-        // This test exists to ensure the test project compiles with PublishAot
-        Assert.True(true);
     }
 #endif
 

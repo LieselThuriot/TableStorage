@@ -2,14 +2,14 @@ using TableStorage.Tests.Contexts;
 using TableStorage.Tests.Infrastructure;
 using TableStorage.Tests.Models;
 
-namespace TableStorage.Tests;
+namespace TableStorage.Tests.Linq;
 
 /// <summary>
 /// Integration tests for partition key split optimization in QueryAsync.
 /// Validates that queries with multiple partition key comparisons return correct results
 /// when the filter is automatically split into per-partition-key sub-queries.
 /// </summary>
-public class PartitionKeySplitIntegrationTests(AzuriteFixture azuriteFixture) : AzuriteTestBase(azuriteFixture)
+public sealed class PartitionKeySplitIntegrationTests(AzuriteFixture azuriteFixture) : AzuriteTestBase(azuriteFixture)
 {
     #region Top-Level OR Splitting
 

@@ -3,12 +3,12 @@ using Azure.Data.Tables;
 using TableStorage.Tests.Models;
 using TableStorage.Visitors;
 
-namespace TableStorage.Tests;
+namespace TableStorage.Tests.Linq;
 
 /// <summary>
 /// Validates that the expression visitors evaluate static members, captured locals and nested member chains instead of failing on them.
 /// </summary>
-public class StaticMemberExpressionTests
+public sealed class StaticMemberExpressionTests
 {
     // Intentionally static fields rather than constants, as constants are inlined and would not reproduce the issue
 #pragma warning disable RCS1187 // Use constant instead of field

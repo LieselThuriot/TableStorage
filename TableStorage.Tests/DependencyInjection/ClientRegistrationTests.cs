@@ -2,8 +2,9 @@ using Azure.Data.Tables;
 using Azure.Storage.Blobs;
 using Microsoft.Extensions.DependencyInjection;
 using TableStorage.Tests.Contexts;
+using TableStorage.Tests.Infrastructure;
 
-namespace TableStorage.Tests;
+namespace TableStorage.Tests.DependencyInjection;
 
 public sealed class ClientRegistrationTests
 {
@@ -11,7 +12,7 @@ public sealed class ClientRegistrationTests
     public void BuildTableCreator_WithServiceProvider_UsesRegisteredClientAndConfiguration()
     {
         var services = new ServiceCollection();
-        services.AddSingleton(new TableServiceClient("UseDevelopmentStorage=true"));
+        services.AddSingleton(new TableServiceClient(AzuriteFixture.DevelopmentStorageConnectionString));
         using ServiceProvider provider = services.BuildServiceProvider();
         bool configured = false;
 
@@ -37,7 +38,7 @@ public sealed class ClientRegistrationTests
     public void BuildBlobCreator_WithServiceProvider_UsesRegisteredClientAndConfiguration()
     {
         var services = new ServiceCollection();
-        services.AddSingleton(new BlobServiceClient("UseDevelopmentStorage=true"));
+        services.AddSingleton(new BlobServiceClient(AzuriteFixture.DevelopmentStorageConnectionString));
         using ServiceProvider provider = services.BuildServiceProvider();
         bool configured = false;
 
@@ -64,8 +65,8 @@ public sealed class ClientRegistrationTests
     [Fact]
     public void AddMyTableContext_WithoutConnectionString_UsesRegisteredClients()
     {
-        var tableClient = new TableServiceClient("UseDevelopmentStorage=true");
-        var blobClient = new BlobServiceClient("UseDevelopmentStorage=true");
+        var tableClient = new TableServiceClient(AzuriteFixture.DevelopmentStorageConnectionString);
+        var blobClient = new BlobServiceClient(AzuriteFixture.DevelopmentStorageConnectionString);
         var services = new ServiceCollection();
         services.AddSingleton(tableClient);
         services.AddSingleton(blobClient);

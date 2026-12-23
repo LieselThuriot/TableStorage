@@ -2,9 +2,9 @@ using System.Linq.Expressions;
 using Azure.Data.Tables;
 using TableStorage.Visitors;
 
-namespace TableStorage.Tests;
+namespace TableStorage.Tests.Linq;
 
-public class PartitionKeySplitTests
+public sealed class PartitionKeySplitTests
 {
     #region Splitting Scenarios
 
