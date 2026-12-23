@@ -35,7 +35,9 @@ public sealed class BatchOperationTests(AzuriteFixture azuriteFixture) : Azurite
         List<Model2> newModels2 = await Context.Models2.ToListAsync(TestContext.Current.CancellationToken);
 
         // Assert
+        Assert.Equal(2, fiveCount);
         Assert.Equal(fiveCount, deleteCount);
+        Assert.Empty(newModels2);
     }
 
     [Fact]
@@ -67,6 +69,7 @@ public sealed class BatchOperationTests(AzuriteFixture azuriteFixture) : Azurite
             .ToListAsync(TestContext.Current.CancellationToken);
 
         // Assert
+        Assert.Equal(2, updateCount);
         Assert.Equal(updateCount, updatedModels.Count);
     }
 }

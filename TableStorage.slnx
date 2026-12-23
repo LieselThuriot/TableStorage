@@ -18,6 +18,7 @@
   <Project Path="TableStorage.EntityFrameworkCore/TableStorage.EntityFrameworkCore.csproj" />
   <Project Path="TableStorage.RuntimeCompilations/TableStorage.RuntimeCompilations.csproj" />
   <Project Path="TableStorage.SourceGenerators/TableStorage.SourceGenerators.csproj" />
+  <Project Path="TableStorage.SourceGenerators.Tests/TableStorage.SourceGenerators.Tests.csproj" />
   <Project Path="TableStorage.Tests/TableStorage.Tests.csproj" />
   <Project Path="TableStorage/TableStorage.csproj">
     <BuildDependency Project="TableStorage.SourceGenerators/TableStorage.SourceGenerators.csproj" />

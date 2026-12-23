@@ -14,7 +14,7 @@
 	</PropertyGroup>
 
 	<PropertyGroup>
-		<NoWarn>$(NoWarn);IDE0065;CA1050;IDE1006;CS0162</NoWarn>
+		<NoWarn>$(NoWarn);IDE0065;CA1050;IDE1006;CS0162;RCS1098;RCS1172;RCS1196</NoWarn>
 		<DefineConstants>$(DefineConstants);TABLESTORAGE;TABLESTORAGE_BLOBS</DefineConstants>
 	</PropertyGroup>
 
