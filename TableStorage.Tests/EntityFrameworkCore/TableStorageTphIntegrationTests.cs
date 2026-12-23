@@ -4,7 +4,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using TableStorage.EntityFrameworkCore;
-using TableStorage.Fluent;
 using TableStorage.Tests.Infrastructure;
 
 namespace TableStorage.Tests.EntityFrameworkCore;
@@ -143,20 +142,10 @@ public sealed class TphModelCacheKeyFactory(ModelCacheKeyFactoryDependencies dep
         => (base.Create(context, designTime), (context as TphDbContext)?.TableSuffix ?? string.Empty);
 }
 
-/// <summary>
-/// TableStorage.Fluent context used to write and read the same TPH table through the wire-compatible fluent entity.
-/// </summary>
-[TableContext]
-public partial class TphFluentTableContext
-{
-    public TableSet<FluentTableEntity<TphCustomer, TphOrder>> Records { get; set; }
-}
-
 [Collection("Azurite Collection")]
 public sealed class TableStorageTphIntegrationTests(AzuriteFixture azuriteFixture) : IAsyncLifetime
 {
     private readonly string _tableSuffix = Guid.NewGuid().ToString("N")[..16];
-    private ServiceProvider? _fluentServices;
 
     private string RecordsTableName => $"TphRecords{_tableSuffix}";
 
@@ -164,15 +153,8 @@ public sealed class TableStorageTphIntegrationTests(AzuriteFixture azuriteFixtur
 
     public async ValueTask DisposeAsync()
     {
-        await using (TphDbContext context = CreateContext())
-        {
-            await context.Database.EnsureDeletedAsync();
-        }
-
-        if (_fluentServices is not null)
-        {
-            await _fluentServices.DisposeAsync();
-        }
+        await using TphDbContext context = CreateContext();
+        await context.Database.EnsureDeletedAsync();
     }
 
     private TphDbContext CreateContext(Action<TableOptions>? configureTables = null)
@@ -189,23 +171,6 @@ public sealed class TableStorageTphIntegrationTests(AzuriteFixture azuriteFixtur
     {
         await using TphDbContext context = CreateContext();
         await context.Database.EnsureCreatedAsync(TestContext.Current.CancellationToken);
-    }
-
-    private TableSet<FluentTableEntity<TphCustomer, TphOrder>> FluentRecords()
-    {
-        _fluentServices ??= BuildFluentServices();
-        return _fluentServices.GetRequiredService<TphFluentTableContext>()
-            .GetTableSet<FluentTableEntity<TphCustomer, TphOrder>>(RecordsTableName);
-    }
-
-    private ServiceProvider BuildFluentServices()
-    {
-        ServiceCollection services = new();
-        services.AddTphFluentTableContext(
-            azuriteFixture.ConnectionString,
-            configure: x => x.CreateTableIfNotExists = CreateIfNotExistsMode.Once);
-
-        return services.BuildServiceProvider();
     }
 
     private async Task SeedMixedRecordsAsync()
@@ -493,94 +458,6 @@ public sealed class TableStorageTphIntegrationTests(AzuriteFixture azuriteFixtur
         TphKeyedBaseRecord remaining = await verifier.KeyedRecords.FindAsync(Key(nameof(TphKeyedOrder), "ko-1"), TestContext.Current.CancellationToken)
             ?? throw new InvalidOperationException("Order missing.");
         Assert.Equal(10.25, Assert.IsType<TphKeyedOrder>(remaining).Total);
-    }
-
-    [Fact]
-    public async Task FluentWrite_IsReadBackAsConcreteTypeByEfCore()
-    {
-        await EnsureSchemaAsync();
-
-        await FluentRecords().UpsertEntityAsync(
-            new TphCustomer { PartitionKey = "wire", RowKey = "c1", Name = "Fluent Customer", Credit = 12, CreatedBy = "fluent" },
-            TestContext.Current.CancellationToken);
-
-        TphBaseRecord? stored;
-        await using (TphDbContext reader = CreateContext())
-        {
-            stored = await reader.Records.FindAsync(Key("wire", "c1"), TestContext.Current.CancellationToken);
-        }
-
-        TphCustomer customer = Assert.IsType<TphCustomer>(stored);
-        Assert.Equal("Fluent Customer", customer.Name);
-        Assert.Equal(12, customer.Credit);
-        Assert.Equal("fluent", customer.CreatedBy);
-
-        Response<TableEntity> raw = await RawRecordsTable().GetEntityAsync<TableEntity>("wire", "c1", cancellationToken: TestContext.Current.CancellationToken);
-        Assert.Equal("TphCustomer", raw.Value["$type"]);
-    }
-
-    [Fact]
-    public async Task FluentWrite_ThenEfCoreUpdate_IsReadBackBySwitchCase()
-    {
-        await EnsureSchemaAsync();
-
-        await FluentRecords().UpsertEntityAsync(
-            new TphOrder { PartitionKey = "wire", RowKey = "o1", Total = 3.5, Items = 2 },
-            TestContext.Current.CancellationToken);
-
-        await using (TphDbContext updater = CreateContext())
-        {
-            TphOrder order = await updater.Orders.FindAsync(Key("wire", "o1"), TestContext.Current.CancellationToken)
-                ?? throw new InvalidOperationException("Order missing.");
-            order.Items = 5;
-            Assert.Equal(1, await updater.SaveChangesAsync(TestContext.Current.CancellationToken));
-        }
-
-        FluentTableEntity<TphCustomer, TphOrder>? entity = await FluentRecords().FindAsync("wire", "o1", TestContext.Current.CancellationToken);
-        Assert.NotNull(entity);
-        Assert.Equal("TphOrder", entity.GetDiscriminatorType());
-
-        string description = entity.SwitchCase<string>(
-            case1: c => $"customer:{c.Name}",
-            case2: o => $"order:{o.Items}:{o.Total}");
-        Assert.Equal("order:5:3.5", description);
-    }
-
-    [Fact]
-    public async Task EfCoreWrite_IsReadBackByFluentSwitchCaseWithConcreteTypes()
-    {
-        await EnsureSchemaAsync();
-
-        await using (TphDbContext writer = CreateContext())
-        {
-            await writer.Records.AddRangeAsync(
-                [
-                    new TphCustomer { PartitionKey = "ef", RowKey = "c1", Name = "Alice", Credit = 7 },
-                    new TphOrder { PartitionKey = "ef", RowKey = "o1", Total = 99.9, Items = 4 }
-                ],
-                TestContext.Current.CancellationToken);
-            Assert.Equal(2, await writer.SaveChangesAsync(TestContext.Current.CancellationToken));
-        }
-
-        TableSet<FluentTableEntity<TphCustomer, TphOrder>> fluent = FluentRecords();
-
-        FluentTableEntity<TphCustomer, TphOrder>? customerEntity = await fluent.FindAsync("ef", "c1", TestContext.Current.CancellationToken);
-        Assert.NotNull(customerEntity);
-        Assert.Equal("TphCustomer", customerEntity.GetDiscriminatorType());
-        Assert.Equal(
-            "customer:Alice:7",
-            customerEntity.SwitchCase<string>(
-                case1: c => $"customer:{c.Name}:{c.Credit}",
-                case2: o => $"order:{o.Items}"));
-
-        FluentTableEntity<TphCustomer, TphOrder>? orderEntity = await fluent.FindAsync("ef", "o1", TestContext.Current.CancellationToken);
-        Assert.NotNull(orderEntity);
-        Assert.Equal("TphOrder", orderEntity.GetDiscriminatorType());
-        Assert.Equal(
-            "order:4:99.9",
-            orderEntity.SwitchCase<string>(
-                case1: c => $"customer:{c.Name}:{c.Credit}",
-                case2: o => $"order:{o.Items}:{o.Total}"));
     }
 
     private TphAttributeOnlyDbContext CreateAttributeOnlyContext()

@@ -29,7 +29,8 @@ internal static class CodeGenerationBase
             partitionKeyProxy,
             rowKeyProxy,
             realPartitionKey,
-            realRowKey
+            realRowKey,
+            classToGenerate.InheritsTableEntityMembers
         );
     }
 

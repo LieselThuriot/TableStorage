@@ -53,6 +53,8 @@ public static class BlobStorageSetup
 
         BlobSet<T> IBlobCreator.CreateSet<T>(string tableName, Func<Type, ModelInfo> infoProvider, params IReadOnlyCollection<string> tags) => new(_factory, tableName, _options, infoProvider, tags);
         AppendBlobSet<T> IBlobCreator.CreateAppendSet<T>(string tableName, Func<Type, ModelInfo> infoProvider, params IReadOnlyCollection<string> tags) => new(_factory, tableName, _options, infoProvider, tags);
+        BlobSet<T> IBlobCreator.CreatePolymorphicBlobSet<T>(string tableName, Func<Type, ModelInfo> infoProvider, IPolymorphicBlobMapper<T> mapper, params IReadOnlyCollection<string> tags) => new PolymorphicBlobSet<T>(_factory, tableName, _options, infoProvider, mapper, tags);
+        AppendBlobSet<T> IBlobCreator.CreatePolymorphicAppendBlobSet<T>(string tableName, Func<Type, ModelInfo> infoProvider, IPolymorphicBlobMapper<T> mapper, params IReadOnlyCollection<string> tags) => new PolymorphicAppendBlobSet<T>(_factory, tableName, _options, infoProvider, mapper, tags);
     }
 
     private sealed class JsonBlobSerializer : ISyncBlobSerializer

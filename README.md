@@ -12,10 +12,8 @@ A streamlined, source-generated way of working with Azure Data Tables and Blob S
 | [TableStorage.Core](https://www.nuget.org/packages/TableStorage.Core) | Core abstractions and LINQ helpers |
 | [TableStorage](https://www.nuget.org/packages/TableStorage) | Table Storage context, sets, and source generators |
 | [TableStorage.Blobs](https://www.nuget.org/packages/TableStorage.Blobs) | Blob Storage support (Block and Append blobs) |
-| [TableStorage.Fluent](https://www.nuget.org/packages/TableStorage.Fluent) | Polymorphic fluent entities (2–16 types per table) |
 | [TableStorage.RuntimeCompilations](https://www.nuget.org/packages/TableStorage.RuntimeCompilations) | Runtime LINQ compilation for table queries |
 | [TableStorage.Blobs.RuntimeCompilations](https://www.nuget.org/packages/TableStorage.Blobs.RuntimeCompilations) | Runtime LINQ compilation for blob queries |
-| [TableStorage.Fluent.RuntimeCompilations](https://www.nuget.org/packages/TableStorage.Fluent.RuntimeCompilations) | Runtime LINQ compilation for fluent queries |
 | [TableStorage.EntityFrameworkCore](https://www.nuget.org/packages/TableStorage.EntityFrameworkCore) | Entity Framework Core provider for Table Storage |
 | [TableStorage.Blobs.EntityFrameworkCore](https://www.nuget.org/packages/TableStorage.Blobs.EntityFrameworkCore) | Entity Framework Core provider for Blob Storage (Block and Append blobs) |
 
@@ -30,12 +28,6 @@ For Blob Storage support:
 
 ```bash
 dotnet add package TableStorage.Blobs
-```
-
-For polymorphic fluent entity support:
-
-```bash
-dotnet add package TableStorage.Fluent
 ```
 
 ## Getting Started
@@ -454,43 +446,73 @@ static void ConfigureBlobs(BlobOptions options)
 }
 ```
 
-## Fluent Entities
+## Polymorphic Entities
 
-Fluent entities allow you to store multiple entity types in a single Azure Table using a discriminator pattern. This enables polymorphic table storage with type-safe pattern matching.
-
-```bash
-dotnet add package TableStorage.Fluent  # 2–16 types per table
-```
-
-The fluent types are generated in your project for the arities your table contexts use. Use `[assembly: TableStorage.Fluent.GenerateFluentEntities(...)]` to request others. `TableStorage.Fluent.Extended` is no longer needed and has been deprecated.
-
-### Quick Example
+A `TableSet<TBase>` can hold several derived entity types in one table. Mark the base class `abstract partial` with `[TableDerivedType<T>]` for each concrete derived type, and mark the derived types with `[TableSet]`. The derived type is stored in a discriminator column (`$type` by default) and materialized as the correct concrete type when read.
 
 ```csharp
+[TableDerivedType<Customer>]
+[TableDerivedType<Order>]
+public abstract partial class BaseRecord
+{
+    public string PartitionKey { get; set; } = string.Empty;
+    public string RowKey { get; set; } = string.Empty;
+}
+
+[TableSet(PartitionKey = nameof(PartitionKey), RowKey = nameof(RowKey))]
+public partial class Customer : BaseRecord
+{
+    public string? Name { get; set; }
+}
+
+[TableSet(PartitionKey = nameof(PartitionKey), RowKey = nameof(RowKey))]
+public partial class Order : BaseRecord
+{
+    public double Total { get; set; }
+}
+
 [TableContext]
 public partial class MyTableContext
 {
-    public TableSet<FluentTableEntity<Customer, Order>> MixedEntities { get; set; }
+    public TableSet<BaseRecord> Records { get; set; }
 }
 
-// Store using implicit conversion
-FluentTableEntity<Customer, Order> fluent = new Customer { Name = "John" };
-await context.MixedEntities.AddEntityAsync(fluent);
+// Write and read through the base set
+await context.Records.AddEntityAsync(new Customer { PartitionKey = "tenant", RowKey = "c1", Name = "Contoso" });
+BaseRecord? record = await context.Records.GetEntityOrDefaultAsync("tenant", "c1");
 
-// Retrieve and pattern match
-var entity = await context.MixedEntities.GetEntityOrDefaultAsync(pk, rk);
-var result = entity.SwitchCase(
-    case1: customer => $"Customer: {customer.Name}",
-    case2: order => $"Order: {order.OrderNumber}"
-);
+string description = record switch
+{
+    Customer customer => $"Customer: {customer.Name}",
+    Order order => $"Order: {order.Total}",
+    _ => "Unknown",
+};
+
+// Query a single derived type
+List<Customer> customers = await context.Records
+    .OfType<Customer>()
+    .Where(x => x.Name == "Contoso")
+    .ToListAsync();
 ```
 
-Three discriminator strategies are available:
-- `FluentTableEntity<T1, T2>` — uses a `$type` discriminator column
-- `FluentPartitionTableEntity<T1, T2>` — uses the `PartitionKey` as discriminator
-- `FluentRowTableEntity<T1, T2>` — uses the `RowKey` as discriminator
+To store the discriminator somewhere other than `$type`, use `[TableDiscriminator]`. Pass `TableDiscriminatorMode.PartitionKey` or `TableDiscriminatorMode.RowKey` to use a key as the discriminator, or pass a column name such as `[TableDiscriminator("Kind")]`. Use `[TableDerivedType<T>("value")]` to set a custom discriminator value per type; the default is the derived type's name.
 
-See the [TableStorage.Fluent README](TableStorage.Fluent/README.md) for full documentation.
+```csharp
+[TableDiscriminator(TableDiscriminatorMode.RowKey)]
+[TableDerivedType<Profile>("PROFILE")]
+[TableDerivedType<Settings>("SETTINGS")]
+public abstract partial class UserRecord
+{
+    public string PartitionKey { get; set; } = string.Empty;
+    public string RowKey { get; set; } = string.Empty;
+}
+```
+
+Polymorphic entities use the same models and attributes as [TableStorage.EntityFrameworkCore](#entity-framework-core), so a table written by one can be read by the other.
+
+## Fluent Entities (deprecated)
+
+`TableStorage.Fluent` and `TableStorage.Fluent.Extended` were deprecated in 7.0. Use [Polymorphic Entities](#polymorphic-entities) instead: declare a base class with `[TableDerivedType<T>]` and store all derived types in one `TableSet<BaseRecord>`. The wire format is unchanged, so existing data needs no migration. The deprecated packages' READMEs in [Deprecated/](Deprecated/) have a migration example.
 
 ## Entity Framework Core
 
@@ -542,21 +564,15 @@ For scenarios where you need runtime-compiled LINQ expressions (e.g. dynamic que
 ```bash
 dotnet add package TableStorage.RuntimeCompilations
 dotnet add package TableStorage.Blobs.RuntimeCompilations
-dotnet add package TableStorage.Fluent.RuntimeCompilations
 ```
 
 Each package has a different registration requirement:
 
-- **`TableStorage.RuntimeCompilations`** — no registration needed. Installing the package makes additional extension methods available directly on `TableSet<T>` (e.g. `Select`, `UpdateAsync`, `UpsertAsync`, `BatchUpdateAsync`, `BatchUpdateTransactionAsync`).
-- **`TableStorage.Blobs.RuntimeCompilations`** — call `EnableCompilationAtRuntime()` on `BlobOptions`.
-- **`TableStorage.Fluent.RuntimeCompilations`** — call `EnableFluentCompilationAtRuntime()` on `TableOptions`.
+- **`TableStorage.RuntimeCompilations`** - no registration needed. Installing the package makes additional extension methods available directly on `TableSet<T>` (e.g. `Select`, `UpdateAsync`, `UpsertAsync`, `BatchUpdateAsync`, `BatchUpdateTransactionAsync`).
+- **`TableStorage.Blobs.RuntimeCompilations`** - call `EnableCompilationAtRuntime()` on `BlobOptions`.
 
 ```csharp
 services.AddMyTableContext(connectionString,
-    configure: x =>
-    {
-        x.EnableFluentCompilationAtRuntime(); // TableStorage.Fluent.RuntimeCompilations
-    },
     configureBlobs: x =>
     {
         x.EnableCompilationAtRuntime(); // TableStorage.Blobs.RuntimeCompilations

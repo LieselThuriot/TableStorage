@@ -13,7 +13,8 @@ internal readonly struct ModelContext(
     PrettyMemberToGenerate partitionKeyProxy,
     PrettyMemberToGenerate rowKeyProxy,
     string realPartitionKey,
-    string realRowKey) : IEquatable<ModelContext>
+    string realRowKey,
+    bool inheritsTableEntityMembers = false) : IEquatable<ModelContext>
 {
     /// <summary>
     /// Indicates whether change tracking is enabled for this model.
@@ -50,6 +51,11 @@ internal readonly struct ModelContext(
     /// </summary>
     public readonly string RealRowKey = realRowKey;
 
+    /// <summary>
+    /// Indicates whether <c>ITableEntity</c> members are already emitted on a polymorphic base class.
+    /// </summary>
+    public readonly bool InheritsTableEntityMembers = inheritsTableEntityMembers;
+
     public bool Equals(ModelContext other)
     {
         return HasChangeTracking == other.HasChangeTracking &&
@@ -58,7 +64,8 @@ internal readonly struct ModelContext(
                PartitionKeyProxy.Equals(other.PartitionKeyProxy) &&
                RowKeyProxy.Equals(other.RowKeyProxy) &&
                RealPartitionKey == other.RealPartitionKey &&
-               RealRowKey == other.RealRowKey;
+               RealRowKey == other.RealRowKey &&
+               InheritsTableEntityMembers == other.InheritsTableEntityMembers;
     }
 
     public override bool Equals(object? obj)
@@ -75,6 +82,7 @@ internal readonly struct ModelContext(
         hashCode.Add(RowKeyProxy);
         hashCode.Add(RealPartitionKey);
         hashCode.Add(RealRowKey);
+        hashCode.Add(InheritsTableEntityMembers);
         return hashCode.ToHashCode();
     }
 }

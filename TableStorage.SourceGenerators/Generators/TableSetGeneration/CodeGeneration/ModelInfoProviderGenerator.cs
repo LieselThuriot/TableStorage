@@ -15,8 +15,38 @@ internal static class ModelInfoProviderGenerator
     /// </summary>
     /// <param name="classesToGenerate">The collection of classes being generated.</param>
     /// <returns>The generated C# code as a string.</returns>
-    public static string GenerateModelInfoProvider(EquatableArray<ClassToGenerate> classesToGenerate)
+    public static string GenerateModelInfoProvider(
+        EquatableArray<ClassToGenerate> classesToGenerate,
+        EquatableArray<PolymorphicClassToGenerate> polymorphicClasses = default)
     {
+        List<(string FullTypeName, string? PartitionKeyProxy, string? RowKeyProxy)> entries = [with(classesToGenerate.Length + polymorphicClasses.Length)];
+        HashSet<string> seenTypes = [with(StringComparer.Ordinal)];
+
+        foreach (ClassToGenerate classToGenerate in classesToGenerate)
+        {
+            string fullTypeName = string.IsNullOrEmpty(classToGenerate.Namespace) || classToGenerate.Namespace == "<global namespace>"
+                ? $"global::{classToGenerate.Name}"
+                : $"global::{classToGenerate.Namespace}.{classToGenerate.Name}";
+
+            if (seenTypes.Add(fullTypeName))
+            {
+                entries.Add((fullTypeName, GetPartitionKeyProxy(classToGenerate), GetRowKeyProxy(classToGenerate)));
+            }
+        }
+
+        foreach (PolymorphicClassToGenerate polymorphicClass in polymorphicClasses)
+        {
+            if (!polymorphicClass.IsPartial)
+            {
+                continue;
+            }
+
+            if (seenTypes.Add(polymorphicClass.FullTypeName))
+            {
+                entries.Add((polymorphicClass.FullTypeName, polymorphicClass.PartitionKeyProxy, polymorphicClass.RowKeyProxy));
+            }
+        }
+
         StringBuilder sb = new();
 
         // Add file header
@@ -28,13 +58,13 @@ namespace TableStorage
     /// </summary>
     public static class ModelInfoProvider
     {
-        private static readonly global::System.Collections.Generic.Dictionary<global::System.Type, global::TableStorage.ModelInfo> s_info = new global::System.Collections.Generic.Dictionary<global::System.Type, global::TableStorage.ModelInfo>(").Append(classesToGenerate.Length).Append(@")
+        private static readonly global::System.Collections.Generic.Dictionary<global::System.Type, global::TableStorage.ModelInfo> s_info = new global::System.Collections.Generic.Dictionary<global::System.Type, global::TableStorage.ModelInfo>(").Append(entries.Count).Append(@")
         {
 ");
 
         // Generate dictionary entries for each model
         bool first = true;
-        foreach (ClassToGenerate classToGenerate in classesToGenerate)
+        foreach ((string fullTypeName, string? partitionKey, string? rowKey) in entries)
         {
             if (!first)
             {
@@ -42,15 +72,6 @@ namespace TableStorage
             }
 
             first = false;
-
-            // Get partition key and row key proxy names
-            string? partitionKey = GetPartitionKeyProxy(classToGenerate);
-            string? rowKey = GetRowKeyProxy(classToGenerate);
-
-            // Build the fully qualified type name
-            string fullTypeName = string.IsNullOrEmpty(classToGenerate.Namespace) || classToGenerate.Namespace == "<global namespace>"
-                ? classToGenerate.Name
-                : $"global::{classToGenerate.Namespace}.{classToGenerate.Name}";
 
             // Format the key values with proper null handling
             string partitionKeyValue = partitionKey != null ? $"\"{partitionKey}\"" : "null";

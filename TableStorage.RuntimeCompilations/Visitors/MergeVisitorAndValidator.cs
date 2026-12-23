@@ -5,7 +5,7 @@ namespace TableStorage.Visitors;
 internal sealed class MergeVisitorAndValidator : IMergeVisitorAndValidator
 {
     public TableEntity VisitForMergeAndValidate<T>(ModelInfo modelInfo, Func<Type, ModelInfo> getModelInfo, Expression<Func<T>> exp)
-        where T : class, ITableEntity, new()
+        where T : class, ITableEntity
     {
         MergeVisitor visitor = new(modelInfo, getModelInfo);
         _ = visitor.Visit(exp);

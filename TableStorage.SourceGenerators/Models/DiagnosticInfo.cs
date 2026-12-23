@@ -14,18 +14,23 @@ namespace TableStorage.SourceGenerators.Models;
 /// </remarks>
 /// <param name="descriptor">The diagnostic descriptor.</param>
 /// <param name="location">The location information.</param>
-internal readonly struct DiagnosticInfo(DiagnosticDescriptor descriptor, LocationInfo? location) : IEquatable<DiagnosticInfo>
+internal readonly struct DiagnosticInfo(DiagnosticDescriptor descriptor, LocationInfo? location, EquatableArray<string> messageArgs = default) : IEquatable<DiagnosticInfo>
 {
     public readonly DiagnosticDescriptor Descriptor = descriptor;
     public readonly LocationInfo? Location = location;
+    public readonly EquatableArray<string> MessageArgs = messageArgs;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="DiagnosticInfo"/> struct with automatic location conversion.
     /// </summary>
     /// <param name="descriptor">The diagnostic descriptor.</param>
     /// <param name="location">The location where the diagnostic should be reported.</param>
-    public DiagnosticInfo(DiagnosticDescriptor descriptor, Location? location)
-        : this(descriptor, location is not null ? LocationInfo.CreateFrom(location) : null)
+    /// <param name="messageArgs">Optional format arguments for the diagnostic message.</param>
+    public DiagnosticInfo(DiagnosticDescriptor descriptor, Location? location, params string[] messageArgs)
+        : this(
+            descriptor,
+            location is not null ? LocationInfo.CreateFrom(location) : null,
+            messageArgs is { Length: > 0 } ? new EquatableArray<string>(messageArgs) : default)
     {
     }
 
@@ -36,12 +41,16 @@ internal readonly struct DiagnosticInfo(DiagnosticDescriptor descriptor, Locatio
     public Diagnostic CreateDiagnostic()
     {
         Location location = Location?.ToLocation() ?? Microsoft.CodeAnalysis.Location.None;
-        return Diagnostic.Create(Descriptor, location);
+        return MessageArgs.IsEmpty
+            ? Diagnostic.Create(Descriptor, location)
+            : Diagnostic.Create(Descriptor, location, [.. MessageArgs]);
     }
 
     public bool Equals(DiagnosticInfo other)
     {
-        return Equals(Descriptor, other.Descriptor) && Nullable.Equals(Location, other.Location);
+        return Equals(Descriptor, other.Descriptor)
+            && Nullable.Equals(Location, other.Location)
+            && MessageArgs.Equals(other.MessageArgs);
     }
 
     public override bool Equals(object? obj)
@@ -51,7 +60,7 @@ internal readonly struct DiagnosticInfo(DiagnosticDescriptor descriptor, Locatio
 
     public override int GetHashCode()
     {
-        return HashCode.Combine(Descriptor, Location);
+        return HashCode.Combine(Descriptor, Location, MessageArgs);
     }
 
     public static bool operator ==(DiagnosticInfo left, DiagnosticInfo right)

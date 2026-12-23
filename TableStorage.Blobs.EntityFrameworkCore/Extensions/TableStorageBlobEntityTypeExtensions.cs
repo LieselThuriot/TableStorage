@@ -9,8 +9,15 @@ public static class TableStorageBlobEntityTypeExtensions
     {
         ArgumentNullException.ThrowIfNull(entityType);
 
-        return (entityType[TableStorageAnnotationNames.BlobContainerName] as string)
-            ?? entityType.GetTableName().ToLowerInvariant();
+        for (IReadOnlyEntityType? current = entityType; current is not null; current = current.BaseType)
+        {
+            if (current[TableStorageAnnotationNames.BlobContainerName] is string containerName)
+            {
+                return containerName;
+            }
+        }
+
+        return entityType.GetRootType().GetTableName().ToLowerInvariant();
     }
 
     public static void SetBlobContainerName(this IMutableEntityType entityType, string? containerName)

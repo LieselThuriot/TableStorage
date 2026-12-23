@@ -15,7 +15,9 @@ public sealed class BlobStorageConventionSetPlugin(
     {
         ArgumentNullException.ThrowIfNull(conventionSet);
 
-        conventionSet.EntityTypeAddedConventions.Add(new BlobTagConvention(_dependencies, _contextOptions));
+        BlobTagConvention blobTagConvention = new(_dependencies, _contextOptions);
+        conventionSet.EntityTypeAddedConventions.Add(blobTagConvention);
+        conventionSet.EntityTypeBaseTypeChangedConventions.Add(blobTagConvention);
 
         return conventionSet;
     }

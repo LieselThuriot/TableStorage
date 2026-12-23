@@ -3,7 +3,7 @@ using Azure.Storage.Blobs.Specialized;
 
 namespace TableStorage;
 
-public sealed class AppendBlobSet<T> : BaseBlobSet<T, AppendBlobClient>
+public class AppendBlobSet<T> : BaseBlobSet<T, AppendBlobClient>
     where T : IBlobEntity
 {
     internal AppendBlobSet(BlobStorageFactory factory, string tableName, BlobOptions options, Func<Type, ModelInfo> infoProvider, IReadOnlyCollection<string> tags)
@@ -101,16 +101,15 @@ public sealed class AppendBlobSet<T> : BaseBlobSet<T, AppendBlobClient>
 
     protected override async Task Upload(AppendBlobClient blob, T entity, CancellationToken cancellationToken)
     {
-        BinaryData data = Options.Serializer.Serialize(Name, entity);
+        BinaryData data = SerializeEntity(entity, out Dictionary<string, string>? metadata, out Dictionary<string, string>? tags);
 
         AppendBlobCreateOptions? options = null;
 
-        if (Options.UseTags)
+        if (metadata is not null || tags is not null)
         {
-            Dictionary<string, string> tags = CreateTags(entity);
-
             options = new()
             {
+                Metadata = metadata,
                 Tags = tags
             };
         }
@@ -126,7 +125,7 @@ public sealed class AppendBlobSet<T> : BaseBlobSet<T, AppendBlobClient>
 
     protected override async Task<ETag> UploadWithConditionsAsync(AppendBlobClient blob, T entity, BlobRequestConditions conditions, CancellationToken cancellationToken)
     {
-        BinaryData data = Options.Serializer.Serialize(Name, entity);
+        BinaryData data = SerializeEntity(entity, out Dictionary<string, string>? metadata, out Dictionary<string, string>? tags);
 
         AppendBlobCreateOptions options = new()
         {
@@ -134,13 +133,10 @@ public sealed class AppendBlobSet<T> : BaseBlobSet<T, AppendBlobClient>
             {
                 IfMatch = conditions.IfMatch,
                 IfNoneMatch = conditions.IfNoneMatch
-            }
+            },
+            Metadata = metadata,
+            Tags = tags
         };
-
-        if (Options.UseTags)
-        {
-            options.Tags = CreateTags(entity);
-        }
 
         Response<BlobContentInfo> createResponse = await blob.CreateAsync(options, cancellationToken);
 #if NET
@@ -154,7 +150,7 @@ public sealed class AppendBlobSet<T> : BaseBlobSet<T, AppendBlobClient>
 
     protected override ETag UploadWithConditions(AppendBlobClient blob, T entity, BlobRequestConditions conditions)
     {
-        BinaryData data = Options.Serializer.Serialize(Name, entity);
+        BinaryData data = SerializeEntity(entity, out Dictionary<string, string>? metadata, out Dictionary<string, string>? tags);
 
         AppendBlobCreateOptions options = new()
         {
@@ -162,13 +158,10 @@ public sealed class AppendBlobSet<T> : BaseBlobSet<T, AppendBlobClient>
             {
                 IfMatch = conditions.IfMatch,
                 IfNoneMatch = conditions.IfNoneMatch
-            }
+            },
+            Metadata = metadata,
+            Tags = tags
         };
-
-        if (Options.UseTags)
-        {
-            options.Tags = CreateTags(entity);
-        }
 
         Response<BlobContentInfo> createResponse = blob.Create(options);
         using Stream stream = data.ToStream();

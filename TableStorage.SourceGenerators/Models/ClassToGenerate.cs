@@ -39,92 +39,6 @@ public readonly struct ContextMemberToGenerate(string name, string type, TypeKin
     public readonly string SetType = setType;
 
     /// <summary>
-    /// Gets whether this member is a fluent type (FluentTableEntity, FluentPartitionTableEntity, or FluentRowTableEntity).
-    /// </summary>
-    public bool IsFluentType => Type.Contains("FluentTableEntity") || Type.Contains("FluentPartitionTableEntity") || Type.Contains("FluentRowTableEntity");
-
-    /// <summary>
-    /// Gets the fluent type variant name (e.g., "FluentTableEntity", "FluentPartitionTableEntity", or "FluentRowTableEntity").
-    /// Returns null if this is not a fluent type.
-    /// </summary>
-    public string? FluentTypeVariant
-    {
-        get
-        {
-            if (Type.Contains("FluentTableEntity") && !Type.Contains("FluentPartitionTableEntity") && !Type.Contains("FluentRowTableEntity"))
-            {
-                return "FluentTableEntity";
-            }
-
-            if (Type.Contains("FluentPartitionTableEntity"))
-            {
-                return "FluentPartitionTableEntity";
-            }
-
-            if (Type.Contains("FluentRowTableEntity"))
-            {
-                return "FluentRowTableEntity";
-            }
-
-            return null;
-        }
-    }
-
-    /// <summary>
-    /// Gets the generic type arguments for fluent types.
-    /// Returns an empty array if this is not a fluent type or parsing fails.
-    /// Example: "global::FluentTableEntity<MyNamespace.TypeA, MyNamespace.TypeB>" -> ["MyNamespace.TypeA", "MyNamespace.TypeB"]
-    /// </summary>
-    public string[] GetFluentGenericArguments()
-    {
-        if (!IsFluentType)
-        {
-            return [];
-        }
-
-        int startIndex = Type.IndexOf('<');
-        int endIndex = Type.LastIndexOf('>');
-
-        if (startIndex == -1 || endIndex == -1 || endIndex <= startIndex)
-        {
-            return [];
-        }
-
-        string genericPart = Type.Substring(startIndex + 1, endIndex - startIndex - 1);
-
-        // Parse generic arguments, handling nested generics
-        var arguments = new List<string>();
-        int depth = 0;
-        int argStart = 0;
-
-        for (int i = 0; i < genericPart.Length; i++)
-        {
-            char c = genericPart[i];
-            if (c == '<')
-            {
-                depth++;
-            }
-            else if (c == '>')
-            {
-                depth--;
-            }
-            else if (c == ',' && depth == 0)
-            {
-                arguments.Add(genericPart.Substring(argStart, i - argStart).Trim());
-                argStart = i + 1;
-            }
-        }
-
-        // Add last argument
-        if (argStart < genericPart.Length)
-        {
-            arguments.Add(genericPart.Substring(argStart).Trim());
-        }
-
-        return [.. arguments];
-    }
-
-    /// <summary>
     /// Gets simple type names from fully qualified type names.
     /// Example: "global::MyNamespace.TypeA" -> "TypeA"
     /// </summary>
@@ -157,19 +71,23 @@ public readonly struct ContextMemberToGenerate(string name, string type, TypeKin
 /// Represents a complete class configuration for code generation.
 /// Contains all information needed to generate a table storage entity class.
 /// </summary>
-public readonly struct ClassToGenerate(string name, string @namespace, EquatableArray<MemberToGenerate> members, EquatableArray<PrettyMemberToGenerate> prettyMembers, bool withBlobSupport, bool withTablesSupport) : IEquatable<ClassToGenerate>
+public readonly struct ClassToGenerate(string name, string @namespace, EquatableArray<MemberToGenerate> members, EquatableArray<PrettyMemberToGenerate> prettyMembers, bool withBlobSupport, bool withTablesSupport, bool inheritsTableEntityMembers = false, bool inheritsBlobEntityMembers = false) : IEquatable<ClassToGenerate>
 {
     public readonly string Name = name;
     public readonly string Namespace = @namespace;
     public readonly EquatableArray<MemberToGenerate> Members = members;
     public readonly EquatableArray<PrettyMemberToGenerate> PrettyMembers = prettyMembers;
     public readonly bool WithBlobSupport = withBlobSupport;
-    public readonly bool WithTablesSupport = withTablesSupport;/// <summary>
-                                                               /// Attempts to find a pretty member with the specified proxy name.
-                                                               /// </summary>
-                                                               /// <param name="proxy">The proxy name to search for.</param>
-                                                               /// <param name="prettyMemberToGenerate">The found pretty member, if any.</param>
-                                                               /// <returns>True if a matching pretty member was found, false otherwise.</returns>
+    public readonly bool WithTablesSupport = withTablesSupport;
+    public readonly bool InheritsTableEntityMembers = inheritsTableEntityMembers;
+    public readonly bool InheritsBlobEntityMembers = inheritsBlobEntityMembers;
+
+    /// <summary>
+    /// Attempts to find a pretty member with the specified proxy name.
+    /// </summary>
+    /// <param name="proxy">The proxy name to search for.</param>
+    /// <param name="prettyMemberToGenerate">The found pretty member, if any.</param>
+    /// <returns>True if a matching pretty member was found, false otherwise.</returns>
     public bool TryGetPrettyMember(string proxy, out PrettyMemberToGenerate prettyMemberToGenerate)
     {
         foreach (PrettyMemberToGenerate member in PrettyMembers)
@@ -192,7 +110,9 @@ public readonly struct ClassToGenerate(string name, string @namespace, Equatable
                Members.Equals(other.Members) &&
                PrettyMembers.Equals(other.PrettyMembers) &&
                WithBlobSupport == other.WithBlobSupport &&
-               WithTablesSupport == other.WithTablesSupport;
+               WithTablesSupport == other.WithTablesSupport &&
+               InheritsTableEntityMembers == other.InheritsTableEntityMembers &&
+               InheritsBlobEntityMembers == other.InheritsBlobEntityMembers;
     }
 
     public override bool Equals(object? obj)
@@ -201,7 +121,16 @@ public readonly struct ClassToGenerate(string name, string @namespace, Equatable
     }
     public override int GetHashCode()
     {
-        return HashCode.Combine(Name, Namespace, Members, PrettyMembers, WithBlobSupport, WithTablesSupport);
+        var hashCode = HashCode.Create();
+        hashCode.Add(Name);
+        hashCode.Add(Namespace);
+        hashCode.Add(Members);
+        hashCode.Add(PrettyMembers);
+        hashCode.Add(WithBlobSupport);
+        hashCode.Add(WithTablesSupport);
+        hashCode.Add(InheritsTableEntityMembers);
+        hashCode.Add(InheritsBlobEntityMembers);
+        return hashCode.ToHashCode();
     }
 }
 

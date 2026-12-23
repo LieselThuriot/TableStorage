@@ -132,11 +132,6 @@ public static class Mapper
     {
         return new(model.MyProperty1, model.MyProperty2);
     }
-
-    public static TestTransformAndSelect Map(this FluentTestModelA model)
-    {
-        return new(model.PropertyA, model.TypeA);
-    }
 }
 
 // Base class tests for property inheritance
@@ -217,37 +212,4 @@ public partial class ModelBothKeysInBaseWithOverride : BaseClassWithVirtualKeys
     public override string PrettyPartition { get; set; }
     public override string PrettyRow { get; set; }
     public partial string MyProperty { get; set; }
-}
-
-[TableSet(PartitionKey = nameof(PrettyPartitionA), RowKey = nameof(PrettyRowA))]
-public partial class FluentTestModelA
-{
-    public partial string PrettyPartitionA { get; set; }
-    public partial string PrettyRowA { get; set; }
-    public partial string TypeA { get; set; }
-    public partial int PropertyA { get; set; }
-}
-
-[TableSet(PartitionKey = nameof(PrettyPartitionB), RowKey = nameof(PrettyRowB))]
-public partial class FluentTestModelB
-{
-    public partial string PrettyPartitionB { get; set; }
-    public partial string PrettyRowB { get; set; }
-    public partial string TypeB { get; set; }
-    public partial bool PropertyB { get; set; }
-}
-
-// Dedicated models for InternalTableContext accessibility tests
-[TableSet(PartitionKey = nameof(PrettyPartition), RowKey = nameof(PrettyRow))]
-internal sealed partial class InternalFluentModelA
-{
-    public partial string PrettyPartition { get; set; }
-    public partial string PrettyRow { get; set; }
-}
-
-[TableSet(PartitionKey = nameof(PrettyPartition), RowKey = nameof(PrettyRow))]
-internal sealed partial class InternalFluentModelB
-{
-    public partial string PrettyPartition { get; set; }
-    public partial string PrettyRow { get; set; }
 }

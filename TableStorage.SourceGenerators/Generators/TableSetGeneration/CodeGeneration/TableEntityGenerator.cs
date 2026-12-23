@@ -15,39 +15,41 @@ internal static class TableEntityGenerator
     /// <param name="context">The model context.</param>
     public static void GenerateTableEntityMembers(StringBuilder sb, in ModelContext context)
     {
-        sb.Append(@"
-        ");
-
         if (context.HasPartitionKeyProxy)
         {
-            sb.Append("string global::Azure.Data.Tables.ITableEntity.PartitionKey { get => ").Append(context.PartitionKeyProxy.Name).Append("; set => ").Append(context.PartitionKeyProxy.Name).Append(" = value; }");
+            sb.Append(@"
+        string global::Azure.Data.Tables.ITableEntity.PartitionKey { get => ").Append(context.PartitionKeyProxy.Name).Append("; set => ").Append(context.PartitionKeyProxy.Name).Append(" = value; }");
         }
-        else
+        else if (!context.InheritsTableEntityMembers)
         {
-            sb.Append(@"[global::System.Runtime.Serialization.IgnoreDataMember]
+            sb.Append(@"
+        [global::System.Runtime.Serialization.IgnoreDataMember]
         public string PartitionKey { get; set; }");
         }
 
-        sb.Append(@"
-
-        ");
-
         if (context.HasRowKeyProxy)
         {
-            sb.Append("string global::Azure.Data.Tables.ITableEntity.RowKey { get => ").Append(context.RowKeyProxy.Name).Append("; set => ").Append(context.RowKeyProxy.Name).Append(" = value; }");
+            sb.Append(@"
+
+        string global::Azure.Data.Tables.ITableEntity.RowKey { get => ").Append(context.RowKeyProxy.Name).Append("; set => ").Append(context.RowKeyProxy.Name).Append(" = value; }");
         }
-        else
+        else if (!context.InheritsTableEntityMembers)
         {
-            sb.Append(@"[global::System.Runtime.Serialization.IgnoreDataMember]
+            sb.Append(@"
+
+        [global::System.Runtime.Serialization.IgnoreDataMember]
         public string RowKey { get; set; }");
         }
 
-        sb.Append(@"
+        if (!context.InheritsTableEntityMembers)
+        {
+            sb.Append(@"
 
         [global::System.Runtime.Serialization.IgnoreDataMember]
         public global::System.DateTimeOffset? Timestamp { get; set; }
 
         [global::System.Runtime.Serialization.IgnoreDataMember]
         public global::Azure.ETag ETag { get; set; } = global::Azure.ETag.All;");
+        }
     }
 }

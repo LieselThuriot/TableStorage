@@ -1,5 +1,6 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using TableStorage.SourceGenerators.Generators.PolymorphicGeneration;
 using TableStorage.SourceGenerators.Generators.TableSetGeneration.AttributeProcessing;
 using TableStorage.SourceGenerators.Models;
 using TableStorage.SourceGenerators.Utilities;
@@ -65,12 +66,17 @@ internal static class ClassProcessor
             rowKeyProxy ?? "null",
             ct);
 
+        bool inheritsTableEntityMembers = PolymorphicClassProcessor.HasPolymorphicPartialTableAncestor(classSymbol, ct);
+        bool inheritsBlobEntityMembers = withBlobSupport && PolymorphicClassProcessor.HasPolymorphicPartialBlobAncestor(classSymbol, ct);
+
         return new ClassToGenerate(
             classSymbol.Name,
             classSymbol.ContainingNamespace.ToDisplayString(),
             new EquatableArray<MemberToGenerate>([.. members]),
             new EquatableArray<PrettyMemberToGenerate>([.. prettyMembers]),
             withBlobSupport,
-            withTablesSupport);
+            withTablesSupport,
+            inheritsTableEntityMembers,
+            inheritsBlobEntityMembers);
     }
 }

@@ -237,6 +237,62 @@ var published = await context.Documents
 
 > **Note:** Tag queries only run on the server when `UseTags` is `true` (the default). Filters on untagged properties fall back to client-side evaluation.
 
+## Polymorphic Blobs (TPH)
+
+A single `DbSet<TBase>` can hold several blob types that share one container. Mark the base class with `[TableDerivedType<T>]` and each concrete derived type with `[TableSet(SupportBlobs = true)]`. No `OnModelCreating` is needed:
+
+```csharp
+[TableDerivedType<ReceiptBlob>]
+[TableDerivedType<InvoiceBlob>]
+public abstract partial class DocumentBlob
+{
+    public string PartitionKey { get; set; } = string.Empty;
+    public string RowKey { get; set; } = string.Empty;
+}
+
+[TableSet(PartitionKey = nameof(PartitionKey), RowKey = nameof(RowKey), SupportBlobs = true, DisableTables = true)]
+public partial class ReceiptBlob : DocumentBlob
+{
+    [Tag]
+    public string? Region { get; set; }
+    public decimal Total { get; set; }
+}
+
+[TableSet(PartitionKey = nameof(PartitionKey), RowKey = nameof(RowKey), SupportBlobs = true, DisableTables = true)]
+public partial class InvoiceBlob : DocumentBlob
+{
+    [Tag]
+    public string? Region { get; set; }
+    public bool IsPaid { get; set; }
+}
+
+public class DocumentBlobContext(DbContextOptions<DocumentBlobContext> options) : DbContext(options)
+{
+    public DbSet<DocumentBlob> Documents { get; set; }
+}
+```
+
+Reading the set returns the concrete type for each blob. Use `OfType<T>()` to query one derived type:
+
+```csharp
+var invoices = await context.Documents
+    .OfType<InvoiceBlob>()
+    .Where(x => x.Region == "north")
+    .ToListAsync();
+```
+
+The discriminator is chosen by `[TableDiscriminator]` on the base class:
+
+| Mode | Stored in | Value |
+|------|-----------|-------|
+| Default (`$type`) | `type` blob tag, or `type` metadata when `UseTags` is `false` | Derived type name, or the value given to `[TableDerivedType<T>("value")]` |
+| `TableDiscriminatorMode.PartitionKey` | Blob name partition (`partition` tag) | Derived type name, or the configured value |
+| `TableDiscriminatorMode.RowKey` | Blob name row (`row` tag) | Derived type name, or the configured value |
+
+The discriminator is never written into the blob's JSON payload. With the default mode, a blob's `type` tag is what identifies its concrete type, so a custom `IBlobSerializer` can change the payload format without affecting polymorphic reads.
+
+Polymorphic blobs are wire compatible with `TableContext`. A `BlobSet<TBase>` on a `[TableContext]` reads and writes the same blobs, with the same tags and metadata, as the EF Core `DbSet<TBase>`. Both can share a container, so a blob written by one can be read and updated by the other.
+
 ## Concurrency
 
 Block and Append blobs both keep their `ETag`. When the stored `ETag` no longer matches the one the context loaded, the update fails with `DbUpdateConcurrencyException`:

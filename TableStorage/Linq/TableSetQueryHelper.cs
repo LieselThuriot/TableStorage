@@ -5,7 +5,7 @@ namespace TableStorage.Linq;
 
 internal static class TableSetQueryHelper
 {
-    public static TableSetQueryHelper<T> From<T>(TableSet<T> table) where T : class, ITableEntity, new() => new(table);
+    public static TableSetQueryHelper<T> From<T>(TableSet<T> table) where T : class, ITableEntity => new(table);
 }
 
 internal interface ITableSetQueryHelper
@@ -20,7 +20,7 @@ internal interface ITableSetQueryHelper
 }
 
 internal interface ITableSetQueryHelper<T> : ITableSetQueryHelper, IAsyncEnumerable<T>, ICanTakeOneTableQueryable<T>
-    where T : class, ITableEntity, new()
+    where T : class, ITableEntity
 {
     public ITableSetQueryHelper<T> SetFields<TResult>(Expression<Func<T, TResult>> exp, bool throwIfNoArgumentsFound);
     public ITableSetQueryHelper<T> SetFields(IEnumerable<string> fields);
@@ -33,7 +33,7 @@ internal sealed class TableSetQueryHelper<T>(TableSet<T> table) :
     IFilteredTableQueryable<T>,
     ISelectedTakenTableQueryable<T>,
     ITableSetQueryHelper<T>
-    where T : class, ITableEntity, new()
+    where T : class, ITableEntity
 {
     private ParameterExpression? _parameter;
 

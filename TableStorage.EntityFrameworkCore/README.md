@@ -293,7 +293,7 @@ BaseRecord? record = await context.Records.FindAsync("EU", "1");
 Customer? customer = await context.Customers.FindAsync("EU", "1"); // null if the row is an Order
 ```
 
-The default `$type` discriminator is wire-compatible with `TableStorage.Fluent`. A `FluentTableEntity<Customer, Order>` writes and reads the same rows, because its `$type` is the type name. You can write through one and read through the other, and `SwitchCase(...)` on the fluent entity dispatches on the same type names.
+The default `$type` discriminator uses the same wire format as the `TableStorage.Fluent` entities that were deprecated in 7.0, because the `$type` is the type name. A row written through a `DbSet<BaseRecord>` can be read through a `TableSet<BaseRecord>` (and the other way round), and `OfType<T>()` on the table set returns the same concrete types.
 
 ### Custom Discriminators
 

@@ -36,5 +36,6 @@ public static class TableStorageSetup
 
         TableSet<T> ICreator.CreateSet<T>(string tableName, Func<Type, ModelInfo> infoProvider) => new DefaultTableSet<T>(_factory, tableName, _options, infoProvider);
         TableSet<T> ICreator.CreateSetWithChangeTracking<T>(string tableName, Func<Type, ModelInfo> infoProvider) => new ChangeTrackingTableSet<T>(_factory, tableName, _options, infoProvider);
+        TableSet<T> ICreator.CreatePolymorphicSet<T>(string tableName, Func<Type, ModelInfo> infoProvider, IPolymorphicEntityMapper<T> mapper) => new PolymorphicTableSet<T>(_factory, tableName, _options, infoProvider, mapper);
     }
 }

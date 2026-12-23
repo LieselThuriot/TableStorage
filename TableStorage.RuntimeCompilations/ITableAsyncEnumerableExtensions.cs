@@ -6,7 +6,7 @@ namespace TableStorage;
 public static class ITableAsyncEnumerableExtensions
 {
     public static Task<int> BatchUpdateAsync<T>(this ITableAsyncEnumerable<T> table, Expression<Func<T, T>> update, CancellationToken token = default)
-        where T : class, ITableEntity, new()
+        where T : class, ITableEntity
     {
         if (table is not ITableSetQueryHelper<T> helper)
         {
@@ -18,7 +18,7 @@ public static class ITableAsyncEnumerableExtensions
     }
 
     public static Task<int> BatchUpdateTransactionAsync<T>(this ITableAsyncEnumerable<T> table, Expression<Func<T, T>> update, CancellationToken token = default)
-        where T : class, ITableEntity, new()
+        where T : class, ITableEntity
     {
         if (table is not ITableSetQueryHelper<T> helper)
         {

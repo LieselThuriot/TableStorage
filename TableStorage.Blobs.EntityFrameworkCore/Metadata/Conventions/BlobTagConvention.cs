@@ -13,7 +13,7 @@ using TableStorage.EntityFrameworkCore.Metadata.Internal;
 
 namespace TableStorage.Blobs.EntityFrameworkCore.Metadata.Conventions;
 
-public sealed class BlobTagConvention : IEntityTypeAddedConvention
+public sealed class BlobTagConvention : IEntityTypeAddedConvention, IEntityTypeBaseTypeChangedConvention
 {
     private sealed record DbSetEntry(string Name, PropertyInfo? Property);
 
@@ -65,7 +65,9 @@ public sealed class BlobTagConvention : IEntityTypeAddedConvention
 
 #pragma warning disable EF1001 // Internal TableStorage.EntityFrameworkCore metadata helper shared with the companion Blobs provider.
         TableSetAttributeInfo? attributeInfo = TableSetAttributeInfo.Find(clrType);
-        if (attributeInfo is null)
+        bool isAbstractHierarchyCandidate = clrType.IsAbstract;
+
+        if (attributeInfo is null && !isAbstractHierarchyCandidate)
         {
             return;
         }
@@ -129,9 +131,16 @@ public sealed class BlobTagConvention : IEntityTypeAddedConvention
                 entityType.SetBlobContainerName(defaultContainerName, fromDataAnnotation: false);
             }
         }
-        else if (attributeInfo.SupportBlobs && (attributeInfo.DisableTables || _isBlobOnlyContext))
+        else if (attributeInfo is not null && attributeInfo.SupportBlobs && (attributeInfo.DisableTables || _isBlobOnlyContext))
         {
-            entityType.SetStorageKind(TableStorageAnnotationNames.BlobKind, fromDataAnnotation: false);
+            if (entityType.BaseType is null)
+            {
+                entityType.SetStorageKind(TableStorageAnnotationNames.BlobKind, fromDataAnnotation: false);
+            }
+            else
+            {
+                ConfigureHierarchyRootBlobKind(entityType.GetRootType());
+            }
         }
 #pragma warning restore EF1001
 
@@ -139,6 +148,43 @@ public sealed class BlobTagConvention : IEntityTypeAddedConvention
         {
             IConventionPropertyBuilder? propertyBuilder = entityTypeBuilder.Property(tagProperty);
             propertyBuilder?.HasAnnotation(TableStorageAnnotationNames.IsBlobTag, true);
+        }
+    }
+
+    public void ProcessEntityTypeBaseTypeChanged(
+        IConventionEntityTypeBuilder entityTypeBuilder,
+        IConventionEntityType? newBaseType,
+        IConventionEntityType? oldBaseType,
+        IConventionContext<IConventionEntityType> context)
+    {
+        ArgumentNullException.ThrowIfNull(entityTypeBuilder);
+
+        if (newBaseType is null)
+        {
+            return;
+        }
+
+        IConventionEntityType entityType = entityTypeBuilder.Metadata;
+        IConventionAnnotation? containerAnnotation = entityType.FindAnnotation(TableStorageAnnotationNames.BlobContainerName);
+        if (containerAnnotation is not null && containerAnnotation.GetConfigurationSource() == ConfigurationSource.Convention)
+        {
+            entityType.RemoveAnnotation(TableStorageAnnotationNames.BlobContainerName);
+        }
+
+#pragma warning disable EF1001 // Internal TableStorage.EntityFrameworkCore metadata helper shared with the companion Blobs provider.
+        TableSetAttributeInfo? attributeInfo = TableSetAttributeInfo.Find(entityType.ClrType);
+        if (attributeInfo is not null && attributeInfo.SupportBlobs && (attributeInfo.DisableTables || _isBlobOnlyContext))
+        {
+            ConfigureHierarchyRootBlobKind(entityType.GetRootType());
+        }
+#pragma warning restore EF1001
+    }
+
+    private static void ConfigureHierarchyRootBlobKind(IConventionEntityType rootType)
+    {
+        if (rootType.GetStorageKind() is null)
+        {
+            rootType.SetStorageKind(TableStorageAnnotationNames.BlobKind, fromDataAnnotation: false);
         }
     }
 

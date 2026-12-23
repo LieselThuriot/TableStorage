@@ -6,7 +6,7 @@ namespace TableStorage;
 
 public static class TableSetExtensions
 {
-    extension<T>(TableSet<T> table) where T : class, ITableEntity, new()
+    extension<T>(TableSet<T> table) where T : class, ITableEntity
     {
         public Task<int> BatchUpdateAsync(Expression<Func<T, T>> update, CancellationToken token = default)
         {
@@ -29,6 +29,7 @@ public static class TableSetExtensions
         public Task UpdateAsync(Expression<Func<T>> exp, CancellationToken cancellationToken = default)
         {
             TableEntity entity = Visitor.VisitForMergeAndValidate(table.ModelInfo, table.GetModelInfo, exp);
+            table.StampPolymorphicDiscriminator(entity, ResolveExpressionEntityType(exp.Body), isUpsert: false);
 
             if (entity.ETag == default)
             {
@@ -41,8 +42,19 @@ public static class TableSetExtensions
         public Task UpsertAsync(Expression<Func<T>> exp, CancellationToken cancellationToken = default)
         {
             TableEntity entity = Visitor.VisitForMergeAndValidate(table.ModelInfo, table.GetModelInfo, exp);
+            table.StampPolymorphicDiscriminator(entity, ResolveExpressionEntityType(exp.Body), isUpsert: true);
             return table.UpsertAsync(entity, cancellationToken);
         }
+    }
+
+    private static Type ResolveExpressionEntityType(Expression body)
+    {
+        while (body is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } unary)
+        {
+            body = unary.Operand;
+        }
+
+        return body.Type;
     }
 
     internal static IMergeVisitorAndValidator Visitor
@@ -55,5 +67,5 @@ public static class TableSetExtensions
 internal interface IMergeVisitorAndValidator
 {
     public TableEntity VisitForMergeAndValidate<T>(ModelInfo modelInfo, Func<Type, ModelInfo> getModelInfo, Expression<Func<T>> exp)
-        where T : class, ITableEntity, new();
+        where T : class, ITableEntity;
 }

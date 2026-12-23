@@ -2,6 +2,7 @@ using Azure.Storage.Blobs.Models;
 using Azure.Storage.Blobs.Specialized;
 using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
+using TableStorage.Linq;
 
 namespace TableStorage;
 
@@ -31,7 +32,7 @@ public abstract class BaseBlobSet<T, TClient> : IStorageSet<T>
     protected const string PartitionTagConstant = "partition";
     protected const string RowTagConstant = "row";
 
-    private readonly Func<Type, ModelInfo> _infoProvider;
+    internal Func<Type, ModelInfo> InfoProvider { get; }
 
     public string Name { get; }
     public Type Type => ModelInfo.EntityType;
@@ -40,23 +41,51 @@ public abstract class BaseBlobSet<T, TClient> : IStorageSet<T>
     protected internal BlobOptions Options { get; }
     protected internal IReadOnlyCollection<string> Tags { get; }
     public ModelInfo ModelInfo { get; }
-    public ModelInfo GetModelInfo<TType>() => _infoProvider(typeof(TType));
+    public ModelInfo GetModelInfo<TType>() => InfoProvider(typeof(TType));
 
-    private readonly LazyAsync<BlobContainerClient> _containerClient;
-    private readonly Lazy<BlobContainerClient> _syncContainerClient;
+    internal LazyAsync<BlobContainerClient> ContainerClient { get; }
+    internal Lazy<BlobContainerClient> SyncContainerClient { get; }
 
     internal BaseBlobSet(BlobStorageFactory factory, string tableName, BlobOptions options, Func<Type, ModelInfo> infoProvider, IReadOnlyCollection<string> tags)
+        : this(new(() => factory.GetClient(tableName)), new(() => factory.GetClientSync(tableName)), tableName, options, infoProvider, tags)
     {
-        _infoProvider = infoProvider;
+    }
+
+    internal BaseBlobSet(
+        LazyAsync<BlobContainerClient> containerClient,
+        Lazy<BlobContainerClient> syncContainerClient,
+        string tableName,
+        BlobOptions options,
+        Func<Type, ModelInfo> infoProvider,
+        IReadOnlyCollection<string> tags)
+    {
+        InfoProvider = infoProvider;
         ModelInfo = infoProvider(typeof(T));
         Name = tableName;
         Options = options;
         Tags = tags;
-        _containerClient = new(() => factory.GetClient(tableName));
-        _syncContainerClient = new(() => factory.GetClientSync(tableName));
+        ContainerClient = containerClient;
+        SyncContainerClient = syncContainerClient;
     }
 
-    protected Task<TClient> GetClient(IBlobEntity entity) => GetClient(entity.PartitionKey, entity.RowKey);
+    public virtual IFilteredBlobQueryable<TDerived> OfType<TDerived>()
+        where TDerived : class, T
+    {
+        if (this is BaseBlobSet<TDerived, TClient> sameSet)
+        {
+            return BlobSetQueryHelper.CreateHelper(sameSet);
+        }
+
+        throw new NotSupportedException($"OfType<{typeof(TDerived).Name}>() is only supported on polymorphic blob set instances for '{typeof(T).Name}'.");
+    }
+
+    protected virtual (string PartitionKey, string RowKey) GetEntityKeys(T entity) => (entity.PartitionKey, entity.RowKey);
+
+    protected Task<TClient> GetClient(T entity)
+    {
+        (string partitionKey, string rowKey) = GetEntityKeys(entity);
+        return GetClient(partitionKey, rowKey);
+    }
 
     protected Task<TClient> GetClient(string partitionKey, string rowKey)
     {
@@ -66,11 +95,15 @@ public abstract class BaseBlobSet<T, TClient> : IStorageSet<T>
 
     protected internal async Task<TClient> GetClient(string id)
     {
-        var container = await _containerClient;
+        var container = await ContainerClient;
         return GetClient(container, id);
     }
 
-    protected TClient GetClientSync(IBlobEntity entity) => GetClientSync(entity.PartitionKey, entity.RowKey);
+    protected TClient GetClientSync(T entity)
+    {
+        (string partitionKey, string rowKey) = GetEntityKeys(entity);
+        return GetClientSync(partitionKey, rowKey);
+    }
 
     protected TClient GetClientSync(string partitionKey, string rowKey)
     {
@@ -80,7 +113,7 @@ public abstract class BaseBlobSet<T, TClient> : IStorageSet<T>
 
     protected internal TClient GetClientSync(string id)
     {
-        BlobContainerClient container = _syncContainerClient.Value;
+        BlobContainerClient container = SyncContainerClient.Value;
         return GetClient(container, id);
     }
 
@@ -147,7 +180,11 @@ public abstract class BaseBlobSet<T, TClient> : IStorageSet<T>
         await Upload(blob, entity, cancellationToken);
     }
 
-    public Task DeleteEntityAsync(T entity, CancellationToken cancellationToken = default) => DeleteEntityAsync(entity.PartitionKey, entity.RowKey, cancellationToken);
+    public Task DeleteEntityAsync(T entity, CancellationToken cancellationToken = default)
+    {
+        (string partitionKey, string rowKey) = GetEntityKeys(entity);
+        return DeleteEntityAsync(partitionKey, rowKey, cancellationToken);
+    }
 
     public async Task DeleteEntityAsync(string partitionKey, string rowKey, CancellationToken cancellationToken = default)
     {
@@ -166,7 +203,7 @@ public abstract class BaseBlobSet<T, TClient> : IStorageSet<T>
         }
 #endif
 
-        BlobContainerClient container = await _containerClient;
+        BlobContainerClient container = await ContainerClient;
 
         string prefix = partitionKey + '/';
 
@@ -177,7 +214,11 @@ public abstract class BaseBlobSet<T, TClient> : IStorageSet<T>
         }
     }
 
-    public Task<bool> ExistsAsync(T entity, CancellationToken cancellationToken = default) => ExistsAsync(entity.PartitionKey, entity.RowKey, cancellationToken);
+    public Task<bool> ExistsAsync(T entity, CancellationToken cancellationToken = default)
+    {
+        (string partitionKey, string rowKey) = GetEntityKeys(entity);
+        return ExistsAsync(partitionKey, rowKey, cancellationToken);
+    }
 
     public async Task<bool> ExistsAsync(string partitionKey, string rowKey, CancellationToken cancellationToken = default)
     {
@@ -221,6 +262,22 @@ public abstract class BaseBlobSet<T, TClient> : IStorageSet<T>
         _ = blob.Delete(conditions: new BlobRequestConditions { IfMatch = ifMatch });
     }
 
+    internal Task UploadCoreAsync(TClient blob, T entity, CancellationToken cancellationToken)
+        => Upload(blob, entity, cancellationToken);
+
+    internal Task<ETag> UploadWithConditionsCoreAsync(TClient blob, T entity, BlobRequestConditions conditions, CancellationToken cancellationToken)
+        => UploadWithConditionsAsync(blob, entity, conditions, cancellationToken);
+
+    internal ETag UploadWithConditionsCore(TClient blob, T entity, BlobRequestConditions conditions)
+        => UploadWithConditions(blob, entity, conditions);
+
+    protected virtual BinaryData SerializeEntity(T entity, out Dictionary<string, string>? metadata, out Dictionary<string, string>? tags)
+    {
+        metadata = null;
+        tags = Options.UseTags ? CreateTags(entity) : null;
+        return Options.Serializer.Serialize(Name, entity);
+    }
+
     protected abstract Task Upload(TClient blob, T entity, CancellationToken cancellationToken);
 
     protected abstract Task<ETag> UploadWithConditionsAsync(TClient blob, T entity, BlobRequestConditions conditions, CancellationToken cancellationToken);
@@ -260,7 +317,7 @@ public abstract class BaseBlobSet<T, TClient> : IStorageSet<T>
         return DownloadWithETag(blob);
     }
 
-    internal async Task<(T? Entity, ETag ETag)> DownloadWithETagAsync(TClient blob, CancellationToken cancellationToken)
+    internal virtual async Task<(T? Entity, ETag ETag)> DownloadWithETagAsync(TClient blob, CancellationToken cancellationToken)
     {
         Response<BlobDownloadResult> response;
         try
@@ -284,11 +341,11 @@ public abstract class BaseBlobSet<T, TClient> : IStorageSet<T>
 #else
         using Stream stream = content.ToStream();
 #endif
-        T? entity = await Options.Serializer.DeserializeAsync<T>(Name, stream, cancellationToken);
+        T? entity = await DeserializeContentAsync(blob, response.Value.Details.Metadata, stream, cancellationToken);
         return (entity, etag);
     }
 
-    internal (T? Entity, ETag ETag) DownloadWithETag(TClient blob)
+    internal virtual (T? Entity, ETag ETag) DownloadWithETag(TClient blob)
     {
         Response<BlobDownloadResult> response;
         try
@@ -307,32 +364,17 @@ public abstract class BaseBlobSet<T, TClient> : IStorageSet<T>
             return (default, etag);
         }
 
-        T? entity = DeserializeSync(content);
+        T? entity = DeserializeContentSync(blob, response.Value.Details.Metadata, content);
         return (entity, etag);
     }
 
-    private T? DeserializeSync(BinaryData content)
-    {
-        if (Options.Serializer is ISyncBlobSerializer syncSerializer)
-        {
-            return syncSerializer.Deserialize<T>(Name, content);
-        }
+    protected virtual ValueTask<T?> DeserializeContentAsync(TClient blob, IDictionary<string, string>? metadata, Stream content, CancellationToken cancellationToken)
+        => Options.Serializer.DeserializeAsync<T>(Name, content, cancellationToken);
 
-        Stream stream = content.ToStream();
-        try
-        {
-            ValueTask<T?> task = Options.Serializer.DeserializeAsync<T>(Name, stream, CancellationToken.None);
-#pragma warning disable VSTHRD002 // Fallback for custom IBlobSerializer implementations that only expose async deserialization.
-            return task.IsCompleted ? task.Result : task.AsTask().GetAwaiter().GetResult();
-#pragma warning restore VSTHRD002
-        }
-        finally
-        {
-            stream.Dispose();
-        }
-    }
+    protected virtual T? DeserializeContentSync(TClient blob, IDictionary<string, string>? metadata, BinaryData content)
+        => PolymorphicBlobHelpers.DeserializeSync<T>(Options.Serializer, Name, content);
 
-    internal async Task<T?> DownloadAsync(TClient blob, CancellationToken cancellationToken)
+    internal virtual async Task<T?> DownloadAsync(TClient blob, CancellationToken cancellationToken)
     {
 #if NET
         await using Stream stream = await GetStreamAsync(blob, cancellationToken);
@@ -392,7 +434,7 @@ public abstract class BaseBlobSet<T, TClient> : IStorageSet<T>
         }
 #endif
 
-        BlobContainerClient container = await _containerClient;
+        BlobContainerClient container = await ContainerClient;
 
         if (Options.UseTags)
         {
@@ -422,7 +464,7 @@ public abstract class BaseBlobSet<T, TClient> : IStorageSet<T>
         }
 #endif
 
-        BlobContainerClient container = await _containerClient;
+        BlobContainerClient container = await ContainerClient;
 
         if (Options.UseTags)
         {
@@ -467,9 +509,9 @@ public abstract class BaseBlobSet<T, TClient> : IStorageSet<T>
         return Options.QueryHandlerFactory.QueryAsync(this, filter, cancellationToken);
     }
 
-    internal async IAsyncEnumerable<(TClient client, LazyAsync<T?> entity)> IterateAllBlobs([EnumeratorCancellation] CancellationToken cancellationToken)
+    internal virtual async IAsyncEnumerable<(TClient client, LazyAsync<T?> entity)> IterateAllBlobs([EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        BlobContainerClient container = await _containerClient;
+        BlobContainerClient container = await ContainerClient;
 
         await foreach (BlobItem blob in GetAllBlobItemsAsync(cancellationToken))
         {
@@ -478,9 +520,9 @@ public abstract class BaseBlobSet<T, TClient> : IStorageSet<T>
         }
     }
 
-    internal async IAsyncEnumerable<BlobItem> GetAllBlobItemsAsync([EnumeratorCancellation] CancellationToken cancellationToken)
+    internal virtual async IAsyncEnumerable<BlobItem> GetAllBlobItemsAsync([EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        BlobContainerClient container = await _containerClient;
+        BlobContainerClient container = await ContainerClient;
         await foreach (BlobItem blob in GetAllBlobItemsAsync(container, cancellationToken))
         {
             yield return blob;
@@ -554,11 +596,11 @@ public abstract class BaseBlobSet<T, TClient> : IStorageSet<T>
         }
     }
 
-    internal async IAsyncEnumerable<(TClient client, LazyAsync<(T? Entity, ETag ETag)> entity)> IterateAllBlobsWithETagAsync(
+    internal virtual async IAsyncEnumerable<(TClient client, LazyAsync<(T? Entity, ETag ETag)> entity)> IterateAllBlobsWithETagAsync(
         string? prefix,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        BlobContainerClient container = await _containerClient;
+        BlobContainerClient container = await ContainerClient;
         BlobTraits traits = Options.UseTags ? BlobTraits.Tags : BlobTraits.None;
 
         await foreach (BlobItem blob in container.GetBlobsAsync(traits, BlobStates.None, prefix: prefix, cancellationToken: cancellationToken))
@@ -568,9 +610,9 @@ public abstract class BaseBlobSet<T, TClient> : IStorageSet<T>
         }
     }
 
-    internal IEnumerable<(TClient client, Lazy<(T? Entity, ETag ETag)> entity)> IterateAllBlobsWithETag(string? prefix)
+    internal virtual IEnumerable<(TClient client, Lazy<(T? Entity, ETag ETag)> entity)> IterateAllBlobsWithETag(string? prefix)
     {
-        BlobContainerClient container = _syncContainerClient.Value;
+        BlobContainerClient container = SyncContainerClient.Value;
         BlobTraits traits = Options.UseTags ? BlobTraits.Tags : BlobTraits.None;
 
         foreach (BlobItem blob in container.GetBlobs(traits, BlobStates.None, prefix: prefix))
@@ -580,9 +622,9 @@ public abstract class BaseBlobSet<T, TClient> : IStorageSet<T>
         }
     }
 
-    internal IEnumerable<BlobItem> GetAllBlobItemsSync(string? prefix = null)
+    internal virtual IEnumerable<BlobItem> GetAllBlobItemsSync(string? prefix = null)
     {
-        BlobContainerClient container = _syncContainerClient.Value;
+        BlobContainerClient container = SyncContainerClient.Value;
         BlobTraits traits = Options.UseTags ? BlobTraits.Tags : BlobTraits.None;
 
         foreach (BlobItem blob in container.GetBlobs(traits, BlobStates.None, prefix: prefix))
@@ -591,7 +633,7 @@ public abstract class BaseBlobSet<T, TClient> : IStorageSet<T>
         }
     }
 
-    internal async IAsyncEnumerable<(TClient client, LazyAsync<(T? Entity, ETag ETag)> entity)> IterateBlobsByTagWithETagAsync(
+    internal virtual async IAsyncEnumerable<(TClient client, LazyAsync<(T? Entity, ETag ETag)> entity)> IterateBlobsByTagWithETagAsync(
         string filter,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
@@ -600,7 +642,7 @@ public abstract class BaseBlobSet<T, TClient> : IStorageSet<T>
             throw new InvalidOperationException("Tags is disabled yet we ended up in a tags call");
         }
 
-        BlobContainerClient container = await _containerClient;
+        BlobContainerClient container = await ContainerClient;
 
         await foreach (TaggedBlobItem blob in container.FindBlobsByTagsAsync(filter, cancellationToken))
         {
@@ -609,14 +651,14 @@ public abstract class BaseBlobSet<T, TClient> : IStorageSet<T>
         }
     }
 
-    internal IEnumerable<(TClient client, Lazy<(T? Entity, ETag ETag)> entity)> IterateBlobsByTagWithETag(string filter)
+    internal virtual IEnumerable<(TClient client, Lazy<(T? Entity, ETag ETag)> entity)> IterateBlobsByTagWithETag(string filter)
     {
         if (!Options.UseTags)
         {
             throw new InvalidOperationException("Tags is disabled yet we ended up in a tags call");
         }
 
-        BlobContainerClient container = _syncContainerClient.Value;
+        BlobContainerClient container = SyncContainerClient.Value;
 
         foreach (TaggedBlobItem blob in container.FindBlobsByTags(filter))
         {
@@ -625,14 +667,14 @@ public abstract class BaseBlobSet<T, TClient> : IStorageSet<T>
         }
     }
 
-    internal async IAsyncEnumerable<(TClient client, LazyAsync<T?> entity)> IterateBlobsByTag(string filter, [EnumeratorCancellation] CancellationToken cancellationToken)
+    internal virtual async IAsyncEnumerable<(TClient client, LazyAsync<T?> entity)> IterateBlobsByTag(string filter, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         if (!Options.UseTags)
         {
             throw new InvalidOperationException("Tags is disabled yet we ended up in a tags call");
         }
 
-        BlobContainerClient container = await _containerClient;
+        BlobContainerClient container = await ContainerClient;
 
         await foreach (TaggedBlobItem blob in container.FindBlobsByTagsAsync(filter, cancellationToken))
         {

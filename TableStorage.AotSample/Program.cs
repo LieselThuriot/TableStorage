@@ -1,7 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using TableStorage;
 using TableStorage.AotSample;
-using TableStorage.Fluent;
 using TableStorage.Linq;
 
 string connectionString = args.FirstOrDefault()
@@ -58,24 +57,6 @@ await Run("SelectFields", async () =>
     return products.Count is 2 && products.All(x => x.Name is not null && x.Quantity is 0);
 });
 
-await Run("Fluent upsert and $type filter", async () =>
-{
-    await context.Documents.UpsertEntityAsync(new Order { Customer = category, OrderId = "o1", Amount = 10 });
-    await context.Documents.UpsertEntityAsync(new Invoice { Customer = category, InvoiceId = "i1", Paid = true });
-
-    List<Order> orders = await context.Documents
-        .WhereFirstType()
-        .Where(x => x.Customer == category)
-        .ToListAsync();
-
-    List<Invoice> invoices = await context.Documents
-        .WhereSecondType()
-        .Where(x => x.Customer == category)
-        .ToListAsync();
-
-    return orders is [{ Amount: 10 }] && invoices is [{ Paid: true }];
-});
-
 await Run("Blob upsert and get", async () =>
 {
     await context.Notes.UpsertEntityAsync(new() { Folder = category, Name = "readme", Text = "Hello AOT", Version = 1 });
@@ -106,10 +87,57 @@ await Run("Blob query by partition and row", async () =>
 await Run("Delete entities", async () =>
 {
     await context.Products.Where(x => x.Category == category).BatchDeleteAsync();
-    await context.Documents.Where(x => x.PartitionKey == category).BatchDeleteAsync();
     await context.Notes.DeleteAllEntitiesAsync(category);
     return await context.Products.FindAsync(category, "1") is null
         && await context.Notes.GetEntityOrDefaultAsync(category, "readme") is null;
+});
+
+await Run("Polymorphic add, get and OfType", async () =>
+{
+    await context.Contacts.AddEntityAsync(new SampleCustomer { PartitionKey = category, RowKey = "cust-1", Name = "Ada" });
+    await context.Contacts.AddEntityAsync(new SampleSupplier { PartitionKey = category, RowKey = "sup-1", Company = "Acme" });
+
+    SampleContact? customer = await context.Contacts.GetEntityOrDefaultAsync(category, "cust-1");
+    SampleContact? supplier = await context.Contacts.GetEntityOrDefaultAsync(category, "sup-1");
+
+    List<SampleCustomer> customers = await context.Contacts
+        .OfType<SampleCustomer>()
+        .Where(x => x.PartitionKey == category)
+        .ToListAsync();
+
+    List<SampleSupplier> suppliers = await context.Contacts
+        .OfType<SampleSupplier>()
+        .Where(x => x.PartitionKey == category)
+        .ToListAsync();
+
+    await context.Contacts.Where(x => x.PartitionKey == category).BatchDeleteAsync();
+
+    return customer is SampleCustomer { Name: "Ada" }
+        && supplier is SampleSupplier { Company: "Acme" }
+        && customers is [{ Name: "Ada" }]
+        && suppliers is [{ Company: "Acme" }]
+        && await context.Contacts.GetEntityOrDefaultAsync(category, "cust-1") is null;
+});
+
+await Run("Polymorphic blob add, get and OfType", async () =>
+{
+    await context.Attachments.AddEntityAsync(new SampleFile { PartitionKey = category, RowKey = "file-1", FileName = "readme.txt" });
+    await context.Attachments.AddEntityAsync(new SampleLink { PartitionKey = category, RowKey = "link-1", Url = "https://example.com" });
+
+    SampleAttachment? file = await context.Attachments.GetEntityOrDefaultAsync(category, "file-1");
+    SampleAttachment? link = await context.Attachments.GetEntityOrDefaultAsync(category, "link-1");
+
+    List<SampleFile> files = await context.Attachments
+        .OfType<SampleFile>()
+        .Where(x => x.PartitionKey == category)
+        .ToListAsync();
+
+    await context.Attachments.Where(x => x.PartitionKey == category).BatchDeleteAsync();
+
+    return file is SampleFile { FileName: "readme.txt" }
+        && link is SampleLink { Url: "https://example.com" }
+        && files is [{ FileName: "readme.txt" }]
+        && await context.Attachments.GetEntityOrDefaultAsync(category, "file-1") is null;
 });
 
 Console.WriteLine(failures is 0 ? "All checks passed" : $"{failures} check(s) failed");

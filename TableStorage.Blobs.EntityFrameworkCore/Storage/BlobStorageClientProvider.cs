@@ -14,6 +14,21 @@ using TableStorage.EntityFrameworkCore.Metadata;
 
 namespace TableStorage.Blobs.EntityFrameworkCore.Storage;
 
+internal sealed class ConcreteBlobSerializer(
+    Func<IBlobSerializer, string, object, BinaryData> serialize,
+    Func<IBlobSerializer, string, Stream, CancellationToken, ValueTask<object?>> deserializeAsync,
+    Func<IBlobSerializer, string, BinaryData, object?> deserializeSync)
+{
+    public BinaryData Serialize(IBlobSerializer serializer, string containerName, object entity)
+        => serialize(serializer, containerName, entity);
+
+    public ValueTask<object?> DeserializeAsync(IBlobSerializer serializer, string containerName, Stream content, CancellationToken cancellationToken)
+        => deserializeAsync(serializer, containerName, content, cancellationToken);
+
+    public object? DeserializeSync(IBlobSerializer serializer, string containerName, BinaryData content)
+        => deserializeSync(serializer, containerName, content);
+}
+
 internal interface IBlobSetAccessor
 {
     public object BlobSet { get; }
@@ -59,8 +74,10 @@ public sealed class BlobStorageClientProvider
     private static readonly ConcurrentDictionary<string, BlobServiceClient> s_serviceClientCache = new(StringComparer.Ordinal);
     private static readonly ConditionalWeakTable<BlobServiceClient, ConcurrentDictionary<CreateIfNotExistsMode, BlobStorageFactory>> s_factoryCache = [];
     private static readonly ConcurrentDictionary<(Type ClrType, bool IsAppendBlob), Func<BlobStorageFactory, string, BlobOptions, Func<Type, ModelInfo>, IReadOnlyCollection<string>, IBlobSetAccessor>> s_blobSetFactoryCache = new();
+    private static readonly ConcurrentDictionary<Type, ConcreteBlobSerializer> s_concreteSerializerCache = new();
     private static readonly MethodInfo s_createBlobSetMethod = typeof(BlobStorageClientProvider).GetMethod(nameof(CreateBlobSet), BindingFlags.NonPublic | BindingFlags.Static)!;
     private static readonly MethodInfo s_createAppendBlobSetMethod = typeof(BlobStorageClientProvider).GetMethod(nameof(CreateAppendBlobSet), BindingFlags.NonPublic | BindingFlags.Static)!;
+    private static readonly MethodInfo s_createConcreteSerializerMethod = typeof(BlobStorageClientProvider).GetMethod(nameof(CreateConcreteSerializer), BindingFlags.NonPublic | BindingFlags.Static)!;
 
     private readonly IModel _model;
     private readonly Lazy<BlobStorageFactory> _factory;
@@ -86,6 +103,24 @@ public sealed class BlobStorageClientProvider
         => ServiceClient
             ?? throw new InvalidOperationException(
                 "No Azure Blob Storage BlobServiceClient is configured. Configure a connection string or BlobServiceClient using UseBlobStorage(...), or register a BlobServiceClient in the application service provider.");
+
+    internal Task<BlobContainerClient> GetContainerClientAsync(string containerName)
+        => _factory.Value.GetClient(containerName);
+
+    internal BlobContainerClient GetContainerClientSync(string containerName)
+        => _factory.Value.GetClientSync(containerName);
+
+    internal static ConcreteBlobSerializer GetConcreteSerializer(Type concreteClrType)
+        => s_concreteSerializerCache.GetOrAdd(
+            concreteClrType,
+            static type => (ConcreteBlobSerializer)s_createConcreteSerializerMethod.MakeGenericMethod(type).Invoke(null, null)!);
+
+    private static ConcreteBlobSerializer CreateConcreteSerializer<T>()
+        where T : class, IBlobEntity
+        => new(
+            static (serializer, containerName, entity) => serializer.Serialize(containerName, (T)entity),
+            static async (serializer, containerName, content, cancellationToken) => await serializer.DeserializeAsync<T>(containerName, content, cancellationToken),
+            static (serializer, containerName, content) => PolymorphicBlobHelpers.DeserializeSync<T>(serializer, containerName, content));
 
     internal IBlobSetAccessor GetBlobSetAccessor(IReadOnlyEntityType entityType)
     {

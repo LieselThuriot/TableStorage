@@ -1,14 +1,12 @@
 ﻿using System.Linq.Expressions;
-using System.Runtime.CompilerServices;
+using TableStorage.Linq;
 using TableStorage.Visitors;
 
 namespace TableStorage;
 
 public abstract class TableSet<T> : IStorageSet<T>
-    where T : class, ITableEntity, new()
+    where T : class, ITableEntity
 {
-    private readonly Func<Type, ModelInfo> _infoProvider;
-
     public string Name { get; }
     public Type Type => ModelInfo.EntityType;
     public string EntityType => ModelInfo.EntityType.Name;
@@ -16,19 +14,36 @@ public abstract class TableSet<T> : IStorageSet<T>
     internal LazyAsync<TableClient> LazyClient { get; }
     internal Lazy<TableClient> LazySyncClient { get; }
     internal TableOptions Options { get; }
+    internal Func<Type, ModelInfo> InfoProvider { get; }
 
     public ModelInfo ModelInfo { get; }
     public ModelInfo GetModelInfo<TType>() => GetModelInfo(typeof(TType));
-    public ModelInfo GetModelInfo(Type type) => _infoProvider(type);
+    public ModelInfo GetModelInfo(Type type) => InfoProvider(type);
 
     internal TableSet(TableStorageFactory factory, string tableName, TableOptions options, Func<Type, ModelInfo> infoProvider)
+        : this(new(() => factory.GetClient(tableName)), new(() => factory.GetClientSync(tableName)), tableName, options, infoProvider)
     {
-        _infoProvider = infoProvider;
+    }
+
+    internal TableSet(LazyAsync<TableClient> lazyClient, Lazy<TableClient> lazySyncClient, string tableName, TableOptions options, Func<Type, ModelInfo> infoProvider)
+    {
+        InfoProvider = infoProvider;
         ModelInfo = infoProvider(typeof(T));
         Name = tableName;
-        LazyClient = new(() => factory.GetClient(tableName));
-        LazySyncClient = new(() => factory.GetClientSync(tableName));
+        LazyClient = lazyClient;
+        LazySyncClient = lazySyncClient;
         Options = options;
+    }
+
+    public virtual IFilteredTableQueryable<TDerived> OfType<TDerived>()
+        where TDerived : class, T
+    {
+        if (this is TableSet<TDerived> sameSet)
+        {
+            return TableSetQueryHelper.From(sameSet);
+        }
+
+        throw new NotSupportedException($"OfType<{typeof(TDerived).Name}>() is only supported on polymorphic TableSet<{typeof(T).Name}> instances.");
     }
 
     public abstract Task AddEntityAsync(T entity, CancellationToken cancellationToken = default);
@@ -41,7 +56,7 @@ public abstract class TableSet<T> : IStorageSet<T>
         await client.DeleteEntityAsync(partitionKey, rowKey, ifMatch, cancellationToken);
     }
 
-    public async Task DeleteEntityAsync(T entity, CancellationToken cancellationToken = default)
+    public virtual async Task DeleteEntityAsync(T entity, CancellationToken cancellationToken = default)
     {
         TableClient client = await LazyClient;
         await client.DeleteEntityAsync(entity.PartitionKey, entity.RowKey, entity.ETag, cancellationToken);
@@ -210,12 +225,7 @@ public abstract class TableSet<T> : IStorageSet<T>
 
     public Task<T?> GetEntityAsync(string partitionKey, string rowKey, CancellationToken cancellationToken = default) => GetEntityAsync(partitionKey, rowKey, null, cancellationToken);
 
-    public virtual async Task<T?> GetEntityAsync(string partitionKey, string rowKey, IEnumerable<string>? select, CancellationToken cancellationToken = default)
-    {
-        TableClient client = await LazyClient;
-        Response<T> result = await client.GetEntityAsync<T>(partitionKey, rowKey, select, cancellationToken);
-        return result.Value;
-    }
+    public abstract Task<T?> GetEntityAsync(string partitionKey, string rowKey, IEnumerable<string>? select, CancellationToken cancellationToken = default);
 
     public Task<T?> GetEntityOrDefaultAsync(string partitionKey, string rowKey, CancellationToken cancellationToken = default) => GetEntityOrDefaultAsync(partitionKey, rowKey, null, cancellationToken);
 
@@ -227,32 +237,13 @@ public abstract class TableSet<T> : IStorageSet<T>
 
     public Task<(bool success, T? entity)> TryGetEntityAsync(string partitionKey, string rowKey, CancellationToken cancellationToken = default) => TryGetEntityAsync(partitionKey, rowKey, null, cancellationToken);
 
-    public virtual async Task<(bool success, T? entity)> TryGetEntityAsync(string partitionKey, string rowKey, IEnumerable<string>? select, CancellationToken cancellationToken = default)
-    {
-        TableClient client = await LazyClient;
-        NullableResponse<T> result = await client.GetEntityIfExistsAsync<T>(partitionKey, rowKey, select, cancellationToken);
-
-        if (result.HasValue)
-        {
-            T entity = result.Value!;
-            return (true, entity);
-        }
-
-        return (false, default);
-    }
+    public abstract Task<(bool success, T? entity)> TryGetEntityAsync(string partitionKey, string rowKey, IEnumerable<string>? select, CancellationToken cancellationToken = default);
 
     public IAsyncEnumerable<T> QueryAsync(CancellationToken cancellationToken = default) => QueryAsync((string?)null, null, null, cancellationToken);
 
     public IAsyncEnumerable<T> QueryAsync(string? filter, CancellationToken cancellationToken = default) => QueryAsync(filter, null, null, cancellationToken);
 
-    public virtual async IAsyncEnumerable<T> QueryAsync(string? filter, int? maxPerPage, IEnumerable<string>? select, [EnumeratorCancellation] CancellationToken cancellationToken = default)
-    {
-        TableClient client = await LazyClient;
-        await foreach (T entity in client.QueryAsync<T>(filter, maxPerPage ?? Options.PageSize, select, cancellationToken))
-        {
-            yield return entity;
-        }
-    }
+    public abstract IAsyncEnumerable<T> QueryAsync(string? filter, int? maxPerPage, IEnumerable<string>? select, CancellationToken cancellationToken = default);
 
     public IAsyncEnumerable<T> QueryAsync(Expression<Func<T, bool>> filter, CancellationToken cancellationToken = default) => QueryAsync(filter, null, null, cancellationToken);
 
@@ -267,54 +258,15 @@ public abstract class TableSet<T> : IStorageSet<T>
         return InternalQueryAsync(filter, maxPerPage, select, cancellationToken);
     }
 
-    internal async IAsyncEnumerable<T> InternalQueryAsync(Expression<Func<T, bool>> filter, int? maxPerPage, IEnumerable<string>? select, [EnumeratorCancellation] CancellationToken cancellationToken = default)
-    {
-        TableClient client = await LazyClient;
-        maxPerPage ??= Options.PageSize;
-
-        if (Options.OptimizeQueries)
-        {
-            List<Expression<Func<T, bool>>>? splitFilters = PartitionKeySplitVisitor.TrySplit(filter);
-
-            if (splitFilters is { Count: > 1 })
-            {
-                foreach (Expression<Func<T, bool>> splitFilter in splitFilters)
-                {
-                    await foreach (T entity in client.QueryAsync(splitFilter, maxPerPage, select, cancellationToken))
-                    {
-                        yield return entity;
-                    }
-                }
-
-                yield break;
-            }
-        }
-
-        await foreach (T entity in client.QueryAsync(filter, maxPerPage, select, cancellationToken))
-        {
-            yield return entity;
-        }
-    }
+    internal abstract IAsyncEnumerable<T> InternalQueryAsync(Expression<Func<T, bool>> filter, int? maxPerPage, IEnumerable<string>? select, CancellationToken cancellationToken = default);
 
     internal async Task<TableClient> GetClientAsync() => await LazyClient;
 
     internal TableClient GetClientSync() => LazySyncClient.Value;
 
-    internal virtual T? GetEntityOrDefault(string partitionKey, string rowKey, IEnumerable<string>? select)
-    {
-        TableClient client = LazySyncClient.Value;
-        NullableResponse<T> result = client.GetEntityIfExists<T>(partitionKey, rowKey, select);
-        return result.HasValue ? result.Value : default;
-    }
+    internal abstract T? GetEntityOrDefault(string partitionKey, string rowKey, IEnumerable<string>? select);
 
-    internal virtual IEnumerable<T> Query(string? filter, int? maxPerPage, IEnumerable<string>? select)
-    {
-        TableClient client = LazySyncClient.Value;
-        foreach (T entity in client.Query<T>(filter, maxPerPage ?? Options.PageSize, select))
-        {
-            yield return entity;
-        }
-    }
+    internal abstract IEnumerable<T> Query(string? filter, int? maxPerPage, IEnumerable<string>? select);
 
     internal virtual IEnumerable<T> Query(Expression<Func<T, bool>> filter, int? maxPerPage, IEnumerable<string>? select)
     {
@@ -327,34 +279,7 @@ public abstract class TableSet<T> : IStorageSet<T>
         return InternalQuery(filter, maxPerPage, select);
     }
 
-    internal IEnumerable<T> InternalQuery(Expression<Func<T, bool>> filter, int? maxPerPage, IEnumerable<string>? select)
-    {
-        TableClient client = LazySyncClient.Value;
-        maxPerPage ??= Options.PageSize;
-
-        if (Options.OptimizeQueries)
-        {
-            List<Expression<Func<T, bool>>>? splitFilters = PartitionKeySplitVisitor.TrySplit(filter);
-
-            if (splitFilters is { Count: > 1 })
-            {
-                foreach (Expression<Func<T, bool>> splitFilter in splitFilters)
-                {
-                    foreach (T entity in client.Query(splitFilter, maxPerPage, select))
-                    {
-                        yield return entity;
-                    }
-                }
-
-                yield break;
-            }
-        }
-
-        foreach (T entity in client.Query(filter, maxPerPage, select))
-        {
-            yield return entity;
-        }
-    }
+    internal abstract IEnumerable<T> InternalQuery(Expression<Func<T, bool>> filter, int? maxPerPage, IEnumerable<string>? select);
 
     public IAsyncEnumerator<T> GetAsyncEnumerator(CancellationToken cancellationToken = default) => QueryAsync(cancellationToken).GetAsyncEnumerator(cancellationToken);
 
@@ -412,6 +337,10 @@ public abstract class TableSet<T> : IStorageSet<T>
     #endregion Bulk Operations
 
     #region Merge Operations
+
+    internal virtual void StampPolymorphicDiscriminator(TableEntity entity, Type entityType, bool isUpsert)
+    {
+    }
 
     internal async Task UpdateAsync(ITableEntity entity, CancellationToken cancellationToken)
     {

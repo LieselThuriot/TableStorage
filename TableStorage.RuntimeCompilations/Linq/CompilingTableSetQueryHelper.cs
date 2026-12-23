@@ -4,7 +4,7 @@ using TableStorage.Visitors;
 namespace TableStorage.Linq;
 
 internal sealed class CompilingTableSetQueryHelper<T>
-    where T : class, ITableEntity, new()
+    where T : class, ITableEntity
 {
     private readonly ITableSetQueryHelper<T> _helper;
 

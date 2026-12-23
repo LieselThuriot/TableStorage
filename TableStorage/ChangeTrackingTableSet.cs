@@ -3,7 +3,7 @@ using System.Runtime.CompilerServices;
 
 namespace TableStorage;
 
-internal sealed class ChangeTrackingTableSet<T> : TableSet<T>
+internal sealed class ChangeTrackingTableSet<T> : DefaultTableSet<T>
     where T : class, ITableEntity, IChangeTracking, new()
 {
     private ITableEntity GetEntity(T entity)
@@ -134,9 +134,9 @@ internal sealed class ChangeTrackingTableSet<T> : TableSet<T>
         }
     }
 
-    public async override IAsyncEnumerable<T> QueryAsync(Expression<Func<T, bool>> filter, int? maxPerPage, IEnumerable<string>? select, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    internal async override IAsyncEnumerable<T> InternalQueryAsync(Expression<Func<T, bool>> filter, int? maxPerPage, IEnumerable<string>? select, [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        await foreach (T entity in base.QueryAsync(filter, maxPerPage, select, cancellationToken))
+        await foreach (T entity in base.InternalQueryAsync(filter, maxPerPage, select, cancellationToken))
         {
             entity.AcceptChanges();
             yield return entity;
@@ -159,9 +159,9 @@ internal sealed class ChangeTrackingTableSet<T> : TableSet<T>
         }
     }
 
-    internal override IEnumerable<T> Query(Expression<Func<T, bool>> filter, int? maxPerPage, IEnumerable<string>? select)
+    internal override IEnumerable<T> InternalQuery(Expression<Func<T, bool>> filter, int? maxPerPage, IEnumerable<string>? select)
     {
-        foreach (T entity in base.Query(filter, maxPerPage, select))
+        foreach (T entity in base.InternalQuery(filter, maxPerPage, select))
         {
             entity.AcceptChanges();
             yield return entity;

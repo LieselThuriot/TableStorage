@@ -3,7 +3,7 @@
 namespace TableStorage.Linq;
 
 internal sealed class TransformedTableSetQueryHelper<T, TResult>(ITableSetQueryHelper<T> tableSetQueryHelper, LazyExpression<T, TResult> transform) : ITableEnumerable<TResult>, ITableSetQueryHelper
-    where T : class, ITableEntity, new()
+    where T : class, ITableEntity
 {
     private readonly ITableSetQueryHelper<T> _helper = tableSetQueryHelper;
     private readonly LazyExpression<T, TResult> _transform = transform;

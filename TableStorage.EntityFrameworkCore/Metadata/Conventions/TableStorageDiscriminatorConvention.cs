@@ -47,7 +47,10 @@ public sealed class TableStorageDiscriminatorConvention : IModelFinalizingConven
             }
 
             string? storageKind = rootEntityType.GetStorageKind();
-            if (storageKind is not null && !string.Equals(storageKind, TableStorageAnnotationNames.TableKind, StringComparison.Ordinal))
+            if (storageKind is not null
+                && !string.Equals(storageKind, TableStorageAnnotationNames.TableKind, StringComparison.Ordinal)
+                && !string.Equals(storageKind, TableStorageAnnotationNames.BlobKind, StringComparison.Ordinal)
+                && !string.Equals(storageKind, TableStorageAnnotationNames.AppendBlobKind, StringComparison.Ordinal))
             {
                 continue;
             }

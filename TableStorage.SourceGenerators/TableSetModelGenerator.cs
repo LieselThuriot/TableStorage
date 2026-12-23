@@ -1,8 +1,10 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Text;
+using System.Collections.Immutable;
 using System.Text;
 using TableStorage.SourceGenerators.Extractors;
+using TableStorage.SourceGenerators.Generators.PolymorphicGeneration;
 using TableStorage.SourceGenerators.Generators.TableSetGeneration;
 using TableStorage.SourceGenerators.Generators.TableSetGeneration.CodeGeneration;
 using TableStorage.SourceGenerators.Models;
@@ -145,20 +147,82 @@ namespace TableStorage
             .Select(static (classInfo, _) => classInfo!.Value)
             .WithTrackingName("TableSet.Classes");
 
+        // Extract polymorphic base classes so ModelInfoProvider includes propagated PK/RK proxies
+        IncrementalValuesProvider<PolymorphicClassToGenerate> nonGenericPolymorphic = context.SyntaxProvider
+            .ForAttributeWithMetadataName(
+                PolymorphicClassProcessor.TableDerivedTypeAttributeMetadataName,
+                predicate: static (node, _) => node is ClassDeclarationSyntax classSyntax && classSyntax.AttributeLists.Count > 0,
+                transform: static (ctx, ct) => ctx.TargetNode is ClassDeclarationSyntax cds
+                    ? PolymorphicClassProcessor.ProcessClassDeclaration(ctx.SemanticModel.Compilation, cds, ct)
+                    : null)
+            .Where(static info => info.HasValue && info.Value.IsPartial)
+            .Select(static (info, _) => info!.Value)
+            .WithTrackingName("TableSet.PolymorphicNonGeneric");
+
+        IncrementalValuesProvider<PolymorphicClassToGenerate> genericPolymorphic = context.SyntaxProvider
+            .ForAttributeWithMetadataName(
+                PolymorphicClassProcessor.GenericTableDerivedTypeAttributeMetadataName,
+                predicate: static (node, _) => node is ClassDeclarationSyntax classSyntax && classSyntax.AttributeLists.Count > 0,
+                transform: static (ctx, ct) => ctx.TargetNode is ClassDeclarationSyntax cds
+                    ? PolymorphicClassProcessor.ProcessClassDeclaration(ctx.SemanticModel.Compilation, cds, ct)
+                    : null)
+            .Where(static info => info.HasValue && info.Value.IsPartial)
+            .Select(static (info, _) => info!.Value)
+            .WithTrackingName("TableSet.PolymorphicGeneric");
+
+        IncrementalValueProvider<EquatableArray<PolymorphicClassToGenerate>> polymorphicClasses = nonGenericPolymorphic
+            .Collect()
+            .Combine(genericPolymorphic.Collect())
+            .Select(static (pair, _) => DeduplicatePolymorphic(pair.Left, pair.Right))
+            .WithTrackingName("TableSet.PolymorphicClasses");
+
         // Combine all providers for final generation efficiently
         // Collect transforms the values provider into a single value provider for batching
-        IncrementalValueProvider<(EquatableArray<ClassToGenerate> Classes, GenerationOptions Options)> combinedData =
+        IncrementalValueProvider<((EquatableArray<ClassToGenerate> Classes, EquatableArray<PolymorphicClassToGenerate> PolymorphicClasses) Models, GenerationOptions Options)> combinedData =
             tableSetClasses.Collect()
                 .Select(static (classes, _) => new EquatableArray<ClassToGenerate>([.. classes]))
+                .Combine(polymorphicClasses)
                 .Combine(generationOptions)
                 .WithTrackingName("TableSet.CombinedData");
 
         // Register the main source output - this only runs when combinedData changes
         context.RegisterSourceOutput(combinedData,
             static (spc, source) => ExecuteTableSetGeneration(
-                source.Classes,
+                source.Models.Classes,
+                source.Models.PolymorphicClasses,
                 source.Options,
                 spc));
+    }
+
+    private static EquatableArray<PolymorphicClassToGenerate> DeduplicatePolymorphic(
+        ImmutableArray<PolymorphicClassToGenerate> nonGeneric,
+        ImmutableArray<PolymorphicClassToGenerate> generic)
+    {
+        if (nonGeneric.IsEmpty && generic.IsEmpty)
+        {
+            return new EquatableArray<PolymorphicClassToGenerate>([]);
+        }
+
+        List<PolymorphicClassToGenerate> result = [with(nonGeneric.Length + generic.Length)];
+        HashSet<string> seen = [with(StringComparer.Ordinal)];
+
+        foreach (PolymorphicClassToGenerate model in nonGeneric)
+        {
+            if (seen.Add(model.FullTypeName))
+            {
+                result.Add(model);
+            }
+        }
+
+        foreach (PolymorphicClassToGenerate model in generic)
+        {
+            if (seen.Add(model.FullTypeName))
+            {
+                result.Add(model);
+            }
+        }
+
+        return new EquatableArray<PolymorphicClassToGenerate>([.. result]);
     }    /// <summary>
          /// Extracts table set class information from a GeneratorAttributeSyntaxContext.
          /// This method is designed to extract all necessary data in the transform stage to avoid
@@ -194,11 +258,12 @@ namespace TableStorage
     /// <param name="context">The source production context for adding generated files.</param>
     private static void ExecuteTableSetGeneration(
         EquatableArray<ClassToGenerate> classes,
+        EquatableArray<PolymorphicClassToGenerate> polymorphicClasses,
         GenerationOptions options,
         SourceProductionContext context)
     {
         // Early exit if no classes to process - avoids unnecessary work
-        if (classes.IsEmpty)
+        if (classes.IsEmpty && polymorphicClasses.IsEmpty)
         {
             return;
         }
@@ -215,7 +280,7 @@ namespace TableStorage
         }
 
         // Generate the ModelInfoProvider class containing metadata for all models
-        string modelInfoProvider = ModelInfoProviderGenerator.GenerateModelInfoProvider(classes);
+        string modelInfoProvider = ModelInfoProviderGenerator.GenerateModelInfoProvider(classes, polymorphicClasses);
         context.AddSource("TableStorage.ModelInfoProvider.g.cs", SourceText.From(modelInfoProvider, Encoding.UTF8));
     }
 }

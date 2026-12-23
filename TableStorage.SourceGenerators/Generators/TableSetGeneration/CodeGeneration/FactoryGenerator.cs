@@ -18,7 +18,7 @@ internal static class FactoryGenerator
     {
         sb.Append(@"
         [global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]
-        public static global::TableStorage.TableSet<").Append(classToGenerate.Name).Append(@"> CreateTableSet(global::TableStorage.ICreator creator, string name, global::System.Func<global::System.Type, global::TableStorage.ModelInfo> infoProvider)
+        public static ").Append(classToGenerate.InheritsTableEntityMembers ? "new " : string.Empty).Append(@"global::TableStorage.TableSet<").Append(classToGenerate.Name).Append(@"> CreateTableSet(global::TableStorage.ICreator creator, string name, global::System.Func<global::System.Type, global::TableStorage.ModelInfo> infoProvider)
         {
             return creator.CreateSet");
 
@@ -46,7 +46,7 @@ internal static class FactoryGenerator
             sb.Append(@"
         string global::TableStorage.IBlobEntity.PartitionKey => ").Append(context.RealPartitionKey).Append(';');
         }
-        else if (!classToGenerate.WithTablesSupport)
+        else if (!classToGenerate.WithTablesSupport && !context.InheritsTableEntityMembers)
         {
             sb.Append(@"
         public string PartitionKey { get; set; }");
@@ -59,7 +59,7 @@ internal static class FactoryGenerator
             sb.Append(@"
         string global::TableStorage.IBlobEntity.RowKey => ").Append(context.RealRowKey).Append(';');
         }
-        else if (!classToGenerate.WithTablesSupport)
+        else if (!classToGenerate.WithTablesSupport && !context.InheritsTableEntityMembers)
         {
             sb.Append(@"
         public string RowKey { get; set; }");
@@ -77,7 +77,7 @@ internal static class FactoryGenerator
         sb.Append(@"
 
         [global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]
-        public static global::TableStorage.").Append(setType).Append('<').Append(classToGenerate.Name).Append(@"> Create").Append(setType).Append(@"(global::TableStorage.IBlobCreator creator, string name, global::System.Func<global::System.Type, global::TableStorage.ModelInfo> infoProvider)
+        public static ").Append(classToGenerate.InheritsBlobEntityMembers ? "new " : string.Empty).Append(@"global::TableStorage.").Append(setType).Append('<').Append(classToGenerate.Name).Append(@"> Create").Append(setType).Append(@"(global::TableStorage.IBlobCreator creator, string name, global::System.Func<global::System.Type, global::TableStorage.ModelInfo> infoProvider)
         {
             return creator.").Append(methodName).Append('<').Append(classToGenerate.Name).Append(">(name, infoProvider");
 

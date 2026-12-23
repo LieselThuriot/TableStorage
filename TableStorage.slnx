@@ -16,9 +16,6 @@
     <BuildDependency Project="TableStorage.SourceGenerators/TableStorage.SourceGenerators.csproj" />
   </Project>
   <Project Path="TableStorage.EntityFrameworkCore/TableStorage.EntityFrameworkCore.csproj" />
-  <Project Path="TableStorage.Fluent.SourceGenerators/TableStorage.Fluent.SourceGenerators.csproj" />
-  <Project Path="TableStorage.Fluent.RuntimeCompilations/TableStorage.Fluent.RuntimeCompilations.csproj" Id="e455d3e1-d7ca-4d79-97ea-cec09ed75921" />
-  <Project Path="TableStorage.Fluent/TableStorage.Fluent.csproj" />
   <Project Path="TableStorage.RuntimeCompilations/TableStorage.RuntimeCompilations.csproj" />
   <Project Path="TableStorage.SourceGenerators/TableStorage.SourceGenerators.csproj" />
   <Project Path="TableStorage.Tests/TableStorage.Tests.csproj" />

@@ -9,7 +9,6 @@
 	</PropertyGroup>
 	
 	<ItemGroup>
-		<InternalsVisibleTo Include="TableStorage.Fluent.RuntimeCompilations" />
 		<InternalsVisibleTo Include="TableStorage.Tests" />
 		<None Include="README.md">
 		  <Pack>True</Pack>
