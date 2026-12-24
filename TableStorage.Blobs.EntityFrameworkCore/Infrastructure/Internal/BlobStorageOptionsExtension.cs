@@ -7,6 +7,8 @@ namespace TableStorage.Blobs.EntityFrameworkCore.Infrastructure.Internal;
 
 public class BlobStorageOptionsExtension : IDbContextOptionsExtension
 {
+    public const string DefaultMigrationsHistoryContainerName = "ef-migrations-history";
+
     private DbContextOptionsExtensionInfo? _info;
 
     public BlobStorageOptionsExtension()
@@ -18,6 +20,7 @@ public class BlobStorageOptionsExtension : IDbContextOptionsExtension
         ConnectionString = copyFrom.ConnectionString;
         ServiceClient = copyFrom.ServiceClient;
         ConfigureBlobs = copyFrom.ConfigureBlobs;
+        MigrationsHistoryContainerName = copyFrom.MigrationsHistoryContainerName;
     }
 
     public virtual string? ConnectionString { get; private set; }
@@ -25,6 +28,8 @@ public class BlobStorageOptionsExtension : IDbContextOptionsExtension
     public virtual BlobServiceClient? ServiceClient { get; private set; }
 
     public virtual Action<BlobOptions>? ConfigureBlobs { get; private set; }
+
+    public virtual string MigrationsHistoryContainerName { get; private set; } = DefaultMigrationsHistoryContainerName;
 
     public virtual DbContextOptionsExtensionInfo Info => _info ??= new ExtensionInfo(this);
 
@@ -59,6 +64,13 @@ public class BlobStorageOptionsExtension : IDbContextOptionsExtension
         return clone;
     }
 
+    public virtual BlobStorageOptionsExtension WithMigrationsHistoryContainerName(string containerName)
+    {
+        var clone = Clone();
+        clone.MigrationsHistoryContainerName = containerName;
+        return clone;
+    }
+
     public virtual BlobOptions CreateBlobOptions()
     {
         var blobOptions = new BlobOptions();
@@ -85,17 +97,23 @@ public class BlobStorageOptionsExtension : IDbContextOptionsExtension
 
     protected virtual BlobStorageOptionsExtension Clone() => new(this);
 
-    private sealed class ExtensionInfo(IDbContextOptionsExtension extension) : DbContextOptionsExtensionInfo(extension)
+    private sealed class ExtensionInfo(BlobStorageOptionsExtension extension) : DbContextOptionsExtensionInfo(extension)
     {
+        private new BlobStorageOptionsExtension Extension => (BlobStorageOptionsExtension)base.Extension;
+
         public override bool IsDatabaseProvider => false;
 
         public override string LogFragment => "using BlobStorage ";
 
         public override int GetServiceProviderHashCode() => 0;
 
-        public override bool ShouldUseSameServiceProvider(DbContextOptionsExtensionInfo other) => other is ExtensionInfo;
+        public override bool ShouldUseSameServiceProvider(DbContextOptionsExtensionInfo other)
+            => other is ExtensionInfo;
 
         public override void PopulateDebugInfo(IDictionary<string, string> debugInfo)
-            => debugInfo["BlobStorage:Provider"] = "1";
+        {
+            debugInfo["BlobStorage:Provider"] = "1";
+            debugInfo["BlobStorage:MigrationsHistoryContainerName"] = Extension.MigrationsHistoryContainerName;
+        }
     }
 }

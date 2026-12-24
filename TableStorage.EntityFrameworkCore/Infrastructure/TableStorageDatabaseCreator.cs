@@ -1,15 +1,18 @@
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Storage;
+using TableStorage.EntityFrameworkCore.Migrations;
 using TableStorage.EntityFrameworkCore.Storage;
 
 namespace TableStorage.EntityFrameworkCore.Infrastructure;
 
 public sealed class TableStorageDatabaseCreator(
     IEnumerable<IStorageBackend> backends,
-    IModel model)
+    IModel model,
+    IEnumerable<IStorageMigrationHistoryRepository> historyRepositories)
     : IDatabaseCreator
 {
     private readonly IStorageBackend[] _backends = [.. backends];
+    private readonly IStorageMigrationHistoryRepository[] _historyRepositories = [.. historyRepositories];
 
     public bool CanConnect()
     {
@@ -92,6 +95,9 @@ public sealed class TableStorageDatabaseCreator(
             }
         }
 
+#pragma warning disable VSTHRD002 // Runs on the thread pool, so blocking can't deadlock on the caller's synchronization context.
+        Task.Run(() => ClearMigrationHistoryAsync(CancellationToken.None)).GetAwaiter().GetResult();
+#pragma warning restore VSTHRD002
         return deleted;
     }
 
@@ -106,6 +112,24 @@ public sealed class TableStorageDatabaseCreator(
             }
         }
 
+        await ClearMigrationHistoryAsync(cancellationToken);
         return deleted;
+    }
+
+    // The history store can be shared with other contexts, so only the rows of this context are deleted.
+    private async Task ClearMigrationHistoryAsync(CancellationToken cancellationToken)
+    {
+        foreach (IStorageMigrationHistoryRepository history in _historyRepositories)
+        {
+            if (!history.IsAvailable || !await history.ExistsAsync(cancellationToken))
+            {
+                continue;
+            }
+
+            foreach (StorageMigrationHistoryRow row in await history.GetAppliedMigrationsAsync(cancellationToken))
+            {
+                await history.DeleteMigrationAsync(row.MigrationId, cancellationToken);
+            }
+        }
     }
 }

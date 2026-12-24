@@ -9,6 +9,7 @@ An Entity Framework Core provider for Azure Blob Storage. It extends [TableStora
 - Store the partition key, row key, and tagged properties as blob tags for server-side filtering
 - Optimistic concurrency through `ETag` on both Block and Append blobs
 - Plug in a custom `IBlobSerializer`
+- Versioned blob migrations with `StorageMigration`, including rollback and a distributed lock
 
 ## Requirements
 
@@ -218,6 +219,99 @@ For Native AOT scenarios, you can pass a `JsonSerializerContext` through `AotJso
 ```csharp
 blobs.Serializer = new AotJsonBlobSerializer(MyJsonSerializerContext.Default);
 ```
+
+## Migrations
+
+Blob migrations use the same `StorageMigration` base class as the table provider. Authoring, `[DbContext(...)]` and `[StorageMigration(...)]` attributes, and `DatabaseFacade` methods (`MigrateStorageAsync`, `GetStorageMigrations`, `GetAppliedStorageMigrationsAsync`, `GetPendingStorageMigrationsAsync`) are the same. See [TableStorage.EntityFrameworkCore](../TableStorage.EntityFrameworkCore/README.md#migrations).
+
+```csharp
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using TableStorage.EntityFrameworkCore.Migrations;
+
+[DbContext(typeof(DocumentContext))]
+[StorageMigration("20261224120000_InitialCreate")]
+public class InitialCreate : StorageMigration
+{
+    public override void Up(StorageMigrationBuilder migrationBuilder)
+    {
+        migrationBuilder.CreateBlobContainer<Document>();
+    }
+
+    public override void Down(StorageMigrationBuilder migrationBuilder)
+    {
+        migrationBuilder.DeleteBlobContainer<Document>();
+    }
+}
+```
+
+### Blob Migration Operations
+
+The blob operations are extension methods on `StorageMigrationBuilder`, available under `using TableStorage.EntityFrameworkCore.Migrations;`. Overloads that take `<TEntity>` resolve the container name from the EF Core model.
+
+| Operation | Description |
+|-----------|-------------|
+| `CreateBlobContainer(name, publicAccess)` / `CreateBlobContainer<T>(publicAccess)` | Creates a container, or the container of an entity |
+| `CreateBlobContainersForModel(publicAccess)` | Creates every blob container in the model |
+| `DeleteBlobContainer(name)` / `DeleteBlobContainer<T>()` | Deletes a container |
+| `CopyBlobContainer(source, target, overwrite)` | Copies a container to a new container |
+| `RenameBlobContainer(old, new)` | Renames a container |
+| `UpdateBlobTags(name, tagUpdater, prefix)` / `UpdateBlobTags<T>(tagUpdater, prefix)` | Rewrites the tags of matching blobs |
+| `UpdateBlobMetadata(name, metadataUpdater, prefix)` / `UpdateBlobMetadata<T>(metadataUpdater, prefix)` | Rewrites the metadata of matching blobs |
+| `TransformBlobs(name, transform, prefix)` / `TransformBlobs<T>(transform, prefix)` | Runs a custom async transform against each matching `BlobClient` |
+
+> **Note:** Azure Blob Storage has no native container copy or rename API, so `CopyBlobContainer` and `RenameBlobContainer` copy every blob. They are best suited for small-to-medium containers; use AzCopy or an offline job for large datasets.
+
+```csharp
+public override void Up(StorageMigrationBuilder migrationBuilder)
+{
+    migrationBuilder.UpdateBlobTags<Document>((blob, tags) =>
+    {
+        tags["published"] = "false";
+        return tags;
+    });
+}
+```
+
+Pair blob migrations with `CreateContainerIfNotExists = CreateIfNotExistsMode.Disabled` so the context doesn't create containers on its own:
+
+```csharp
+builder.Services.AddDbContext<DocumentContext>(options =>
+    options.UseBlobStorage(connectionString, blobs =>
+    {
+        blobs.CreateContainerIfNotExists = CreateIfNotExistsMode.Disabled;
+    }));
+```
+
+### Where Migration History Is Stored
+
+- **Blob-only contexts** store the migration history and the migration lock as blobs in the `ef-migrations-history` container by default.
+- **Mixed table and blob contexts** store the history in Table Storage, in the `EFMigrationsHistory` table (see [TableStorage.EntityFrameworkCore](../TableStorage.EntityFrameworkCore/README.md#migration-options)).
+
+Change the container with `MigrationsHistoryContainer(...)`. Container names must be 3 to 63 lowercase letters, digits, or single hyphens, starting and ending with a letter or digit.
+
+### Migration Options
+
+Configure migrations on `BlobStorageDbContextOptionsBuilder` through the optional `blobStorageOptionsAction` parameter of `UseBlobStorage(...)`:
+
+```csharp
+builder.Services.AddDbContext<DocumentContext>(options =>
+    options.UseBlobStorage(connectionString, null, migrations =>
+    {
+        migrations.MigrationsAssembly(typeof(InitialCreate).Assembly);
+        migrations.MigrationsHistoryContainer("document-migrations");
+        migrations.MigrationLockTimeout(TimeSpan.FromSeconds(30));
+    }));
+```
+
+| Method | Default | Description |
+|--------|---------|-------------|
+| `MigrationsAssembly(assembly)` / `MigrationsAssembly(name)` | Assembly of the context | Assembly that contains the `StorageMigration` classes |
+| `MigrationsHistoryContainer(name)` | `ef-migrations-history` | Container that stores the applied migrations and the lock |
+| `MigrationLockTimeout(timeout)` | 30 seconds | How long to wait for another process that is migrating |
+| `DisableMigrationLock()` | Lock enabled | Turns off the lock that prevents concurrent migrations |
+
+The migration lock is ETag-based, is renewed while migrations run, and expires after 5 minutes without renewal, the same as the table provider.
 
 ## Queries
 

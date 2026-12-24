@@ -1,3 +1,4 @@
+using System.Reflection;
 using Azure.Data.Tables;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
@@ -6,6 +7,9 @@ namespace TableStorage.EntityFrameworkCore.Infrastructure.Internal;
 
 public class TableStorageOptionsExtension : IDbContextOptionsExtension
 {
+    // Azure Table names must be alphanumeric, so EF Core's usual "__EFMigrationsHistory" can't be used.
+    public const string DefaultMigrationsHistoryTableName = "EFMigrationsHistory";
+
     private DbContextOptionsExtensionInfo? _info;
 
     public TableStorageOptionsExtension()
@@ -18,6 +22,11 @@ public class TableStorageOptionsExtension : IDbContextOptionsExtension
         ServiceClient = copyFrom.ServiceClient;
         ConfigureTables = copyFrom.ConfigureTables;
         IsTableStorageExplicitlyConfigured = copyFrom.IsTableStorageExplicitlyConfigured;
+        MigrationsAssembly = copyFrom.MigrationsAssembly;
+        MigrationsAssemblyName = copyFrom.MigrationsAssemblyName;
+        MigrationsHistoryTableName = copyFrom.MigrationsHistoryTableName;
+        MigrationLockTimeout = copyFrom.MigrationLockTimeout;
+        MigrationLockEnabled = copyFrom.MigrationLockEnabled;
     }
 
     public virtual string? ConnectionString { get; private set; }
@@ -27,6 +36,16 @@ public class TableStorageOptionsExtension : IDbContextOptionsExtension
     public virtual Action<TableOptions>? ConfigureTables { get; private set; }
 
     public virtual bool IsTableStorageExplicitlyConfigured { get; private set; }
+
+    public virtual Assembly? MigrationsAssembly { get; private set; }
+
+    public virtual string? MigrationsAssemblyName { get; private set; }
+
+    public virtual string MigrationsHistoryTableName { get; private set; } = DefaultMigrationsHistoryTableName;
+
+    public virtual TimeSpan MigrationLockTimeout { get; private set; } = TimeSpan.FromSeconds(30);
+
+    public virtual bool MigrationLockEnabled { get; private set; } = true;
 
     public virtual DbContextOptionsExtensionInfo Info => _info ??= new ExtensionInfo(this);
 
@@ -68,6 +87,43 @@ public class TableStorageOptionsExtension : IDbContextOptionsExtension
         return clone;
     }
 
+    public virtual TableStorageOptionsExtension WithMigrationsAssembly(Assembly migrationsAssembly)
+    {
+        var clone = Clone();
+        clone.MigrationsAssembly = migrationsAssembly;
+        clone.MigrationsAssemblyName = null;
+        return clone;
+    }
+
+    public virtual TableStorageOptionsExtension WithMigrationsAssembly(string migrationsAssemblyName)
+    {
+        var clone = Clone();
+        clone.MigrationsAssemblyName = migrationsAssemblyName;
+        clone.MigrationsAssembly = null;
+        return clone;
+    }
+
+    public virtual TableStorageOptionsExtension WithMigrationsHistoryTableName(string tableName)
+    {
+        var clone = Clone();
+        clone.MigrationsHistoryTableName = tableName;
+        return clone;
+    }
+
+    public virtual TableStorageOptionsExtension WithMigrationLockTimeout(TimeSpan timeout)
+    {
+        var clone = Clone();
+        clone.MigrationLockTimeout = timeout;
+        return clone;
+    }
+
+    public virtual TableStorageOptionsExtension WithMigrationLockEnabled(bool enabled)
+    {
+        var clone = Clone();
+        clone.MigrationLockEnabled = enabled;
+        return clone;
+    }
+
     public virtual TableOptions CreateTableOptions()
     {
         var tableOptions = new TableOptions();
@@ -101,7 +157,7 @@ public class TableStorageOptionsExtension : IDbContextOptionsExtension
         public override string LogFragment => "using TableStorage ";
 
         public override int GetServiceProviderHashCode()
-            => Extension.IsTableStorageExplicitlyConfigured.GetHashCode();
+            => HashCode.Combine(Extension.IsTableStorageExplicitlyConfigured);
 
         public override bool ShouldUseSameServiceProvider(DbContextOptionsExtensionInfo other)
             => other is ExtensionInfo otherInfo
@@ -111,6 +167,10 @@ public class TableStorageOptionsExtension : IDbContextOptionsExtension
         {
             debugInfo["TableStorage:Provider"] = "1";
             debugInfo["TableStorage:ExplicitlyConfigured"] = Extension.IsTableStorageExplicitlyConfigured ? "1" : "0";
+            debugInfo["TableStorage:MigrationsAssembly"] = Extension.MigrationsAssembly?.FullName ?? Extension.MigrationsAssemblyName ?? string.Empty;
+            debugInfo["TableStorage:MigrationsHistoryTableName"] = Extension.MigrationsHistoryTableName;
+            debugInfo["TableStorage:MigrationLockTimeout"] = Extension.MigrationLockTimeout.ToString();
+            debugInfo["TableStorage:MigrationLockEnabled"] = Extension.MigrationLockEnabled ? "1" : "0";
         }
     }
 }

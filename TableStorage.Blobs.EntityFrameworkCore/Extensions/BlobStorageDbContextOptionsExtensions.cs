@@ -1,6 +1,7 @@
 using Azure.Storage.Blobs;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using TableStorage;
+using TableStorage.Blobs.EntityFrameworkCore.Infrastructure;
 using TableStorage.Blobs.EntityFrameworkCore.Infrastructure.Internal;
 using TableStorage.EntityFrameworkCore.Infrastructure.Internal;
 
@@ -11,63 +12,69 @@ public static class BlobStorageDbContextOptionsExtensions
     public static DbContextOptionsBuilder UseBlobStorage(
         this DbContextOptionsBuilder optionsBuilder,
         string connectionString,
-        Action<BlobOptions>? configureBlobs = null)
+        Action<BlobOptions>? configureBlobs = null,
+        Action<BlobStorageDbContextOptionsBuilder>? blobStorageOptionsAction = null)
     {
         ArgumentNullException.ThrowIfNull(optionsBuilder);
         ArgumentException.ThrowIfNullOrEmpty(connectionString);
 
         var extension = GetExtension(optionsBuilder).WithConnectionString(connectionString);
-        return ApplyExtension(optionsBuilder, extension, configureBlobs);
+        return ApplyExtension(optionsBuilder, extension, configureBlobs, blobStorageOptionsAction);
     }
 
     public static DbContextOptionsBuilder UseBlobStorage(
         this DbContextOptionsBuilder optionsBuilder,
         BlobServiceClient serviceClient,
-        Action<BlobOptions>? configureBlobs = null)
+        Action<BlobOptions>? configureBlobs = null,
+        Action<BlobStorageDbContextOptionsBuilder>? blobStorageOptionsAction = null)
     {
         ArgumentNullException.ThrowIfNull(optionsBuilder);
         ArgumentNullException.ThrowIfNull(serviceClient);
 
         var extension = GetExtension(optionsBuilder).WithServiceClient(serviceClient);
-        return ApplyExtension(optionsBuilder, extension, configureBlobs);
+        return ApplyExtension(optionsBuilder, extension, configureBlobs, blobStorageOptionsAction);
     }
 
     public static DbContextOptionsBuilder UseBlobStorage(
         this DbContextOptionsBuilder optionsBuilder,
-        Action<BlobOptions>? configureBlobs = null)
+        Action<BlobOptions>? configureBlobs = null,
+        Action<BlobStorageDbContextOptionsBuilder>? blobStorageOptionsAction = null)
     {
         ArgumentNullException.ThrowIfNull(optionsBuilder);
 
         var extension = GetExtension(optionsBuilder);
-        return ApplyExtension(optionsBuilder, extension, configureBlobs);
+        return ApplyExtension(optionsBuilder, extension, configureBlobs, blobStorageOptionsAction);
     }
 
     public static DbContextOptionsBuilder<TContext> UseBlobStorage<TContext>(
         this DbContextOptionsBuilder<TContext> optionsBuilder,
         string connectionString,
-        Action<BlobOptions>? configureBlobs = null)
+        Action<BlobOptions>? configureBlobs = null,
+        Action<BlobStorageDbContextOptionsBuilder>? blobStorageOptionsAction = null)
         where TContext : DbContext
     {
-        ((DbContextOptionsBuilder)optionsBuilder).UseBlobStorage(connectionString, configureBlobs);
+        ((DbContextOptionsBuilder)optionsBuilder).UseBlobStorage(connectionString, configureBlobs, blobStorageOptionsAction);
         return optionsBuilder;
     }
 
     public static DbContextOptionsBuilder<TContext> UseBlobStorage<TContext>(
         this DbContextOptionsBuilder<TContext> optionsBuilder,
         BlobServiceClient serviceClient,
-        Action<BlobOptions>? configureBlobs = null)
+        Action<BlobOptions>? configureBlobs = null,
+        Action<BlobStorageDbContextOptionsBuilder>? blobStorageOptionsAction = null)
         where TContext : DbContext
     {
-        ((DbContextOptionsBuilder)optionsBuilder).UseBlobStorage(serviceClient, configureBlobs);
+        ((DbContextOptionsBuilder)optionsBuilder).UseBlobStorage(serviceClient, configureBlobs, blobStorageOptionsAction);
         return optionsBuilder;
     }
 
     public static DbContextOptionsBuilder<TContext> UseBlobStorage<TContext>(
         this DbContextOptionsBuilder<TContext> optionsBuilder,
-        Action<BlobOptions>? configureBlobs = null)
+        Action<BlobOptions>? configureBlobs = null,
+        Action<BlobStorageDbContextOptionsBuilder>? blobStorageOptionsAction = null)
         where TContext : DbContext
     {
-        ((DbContextOptionsBuilder)optionsBuilder).UseBlobStorage(configureBlobs);
+        ((DbContextOptionsBuilder)optionsBuilder).UseBlobStorage(configureBlobs, blobStorageOptionsAction);
         return optionsBuilder;
     }
 
@@ -77,7 +84,8 @@ public static class BlobStorageDbContextOptionsExtensions
     private static DbContextOptionsBuilder ApplyExtension(
         DbContextOptionsBuilder optionsBuilder,
         BlobStorageOptionsExtension extension,
-        Action<BlobOptions>? configureBlobs)
+        Action<BlobOptions>? configureBlobs,
+        Action<BlobStorageDbContextOptionsBuilder>? blobStorageOptionsAction)
     {
         if (configureBlobs is not null)
         {
@@ -94,6 +102,7 @@ public static class BlobStorageDbContextOptionsExtensions
         }
 #pragma warning restore EF1001
 
+        blobStorageOptionsAction?.Invoke(new BlobStorageDbContextOptionsBuilder(optionsBuilder));
         return optionsBuilder;
     }
 }

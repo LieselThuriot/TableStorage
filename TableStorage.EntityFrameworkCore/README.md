@@ -10,6 +10,7 @@ An Entity Framework Core provider for Azure Table Storage. It wraps [TableStorag
 - `Merge` (partial update) or `Replace` semantics, chosen per `TableOptions`
 - Optimistic concurrency through `ETag` and `DbUpdateConcurrencyException`
 - A LINQ provider that translates supported queries to server-side OData filters
+- Versioned table migrations with `StorageMigration`, including rollback and a distributed lock
 
 ## Requirements
 
@@ -203,6 +204,120 @@ await context.Database.EnsureDeletedAsync();
 - `EnsureCreatedAsync` creates every table that maps to a `DbSet<T>` if it does not exist yet.
 - `EnsureDeletedAsync` deletes those tables.
 - `CanConnectAsync` checks whether the storage account is reachable.
+
+## Migrations
+
+Migrations change tables and entities over time. Each migration is a class that derives from `StorageMigration`. Mark it with `[DbContext(...)]` to bind it to a context, and with `[StorageMigration(...)]` to give it an ID. Migrations run in ordinal order of their ID, so a timestamp prefix keeps them sorted:
+
+```csharp
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using TableStorage.EntityFrameworkCore.Migrations;
+
+[DbContext(typeof(CustomerContext))]
+[StorageMigration("20261224120000_InitialCreate")]
+public class InitialCreate : StorageMigration
+{
+    public override void Up(StorageMigrationBuilder migrationBuilder)
+    {
+        migrationBuilder.CreateTable<Customer>();
+    }
+
+    public override void Down(StorageMigrationBuilder migrationBuilder)
+    {
+        migrationBuilder.DeleteTable<Customer>();
+    }
+}
+```
+
+`Up` declares the operations that apply the migration. `Down` reverts it and is optional. If you don't override `Down`, rolling back past this migration throws `NotSupportedException`. Side effects belong in `Execute(...)` (see below), because every migration is built before the first one runs.
+
+### Disable Runtime Table Creation
+
+When migrations create your tables, turn off the runtime check so the context doesn't create them on its own:
+
+```csharp
+builder.Services.AddDbContext<CustomerContext>(options =>
+    options.UseTableStorage(connectionString, tables =>
+    {
+        tables.CreateTableIfNotExists = CreateIfNotExistsMode.Disabled;
+    }));
+```
+
+### Running Migrations
+
+Migrations are applied through `DatabaseFacade`:
+
+```csharp
+await context.Database.MigrateStorageAsync();
+
+await context.Database.MigrateStorageAsync("20261224120000_InitialCreate");
+
+await context.Database.MigrateStorageAsync(StorageMigration.InitialDatabase); // "0": roll back every applied migration
+
+IEnumerable<string> all = context.Database.GetStorageMigrations();
+IEnumerable<string> applied = await context.Database.GetAppliedStorageMigrationsAsync();
+IEnumerable<string> pending = await context.Database.GetPendingStorageMigrationsAsync();
+```
+
+`MigrateStorageAsync()` applies every pending migration. Passing a migration ID applies up to that migration, or rolls back to it when it is earlier than the current state.
+
+### Migration Operations
+
+Operations are called on the `StorageMigrationBuilder` passed to `Up` and `Down`. The table operations come from `TableStorage.EntityFrameworkCore.Migrations`. Overloads that take `<TEntity>` resolve the table name from the EF Core model.
+
+| Operation | Description |
+|-----------|-------------|
+| `CreateTable(name)` / `CreateTable<T>()` | Creates a table by name, or the table of an entity |
+| `CreateTablesForModel()` | Creates every Table Storage table in the model |
+| `DeleteTable(name)` / `DeleteTable<T>()` | Deletes a table |
+| `CopyTable(source, target, overwrite)` | Copies a table to a new table |
+| `RenameTable(old, new)` | Renames a table |
+| `AddProperty<T, TProp>(expr, default, overwrite, filter)` / `AddEntityProperty(table, name, default, overwrite, filter)` | Adds a property with a default value to matching entities |
+| `RenameProperty<T>(old, expr, filter)` / `RenameEntityProperty(table, old, new, filter)` | Renames a property on matching entities |
+| `RemoveProperty<T>(name or expr, filter)` / `RemoveEntityProperty(table, name, filter)` | Removes a property from matching entities |
+| `TransformEntities<T>(transform, filter)` | Rewrites each matching `TableEntity` |
+| `Seed<T>(entities, upsert)` / `SeedEntities(table, entities, upsert)` | Writes entities, upserting by default |
+| `Execute(action)` | Runs a custom async callback that receives a `StorageMigrationContext` |
+
+> **Note:** Azure Table Storage has no native copy or rename API, so `CopyTable` and `RenameTable` copy every entity client-side. They are best suited for small-to-medium tables; use AzCopy or an offline job for large datasets.
+
+```csharp
+public override void Up(StorageMigrationBuilder migrationBuilder)
+{
+    migrationBuilder.RenameTable("CustomerRecords", "Customers");
+
+    migrationBuilder.AddProperty<Customer, bool>(x => x.Active, defaultValue: true);
+
+    migrationBuilder.Execute(async (context, cancellationToken) =>
+    {
+        // Custom work that the built-in operations don't cover.
+    });
+}
+```
+
+### Migration Options
+
+Configure migrations on `TableStorageDbContextOptionsBuilder` through the optional `tableStorageOptionsAction` parameter of `UseTableStorage(...)`:
+
+```csharp
+builder.Services.AddDbContext<CustomerContext>(options =>
+    options.UseTableStorage(connectionString, null, migrations =>
+    {
+        migrations.MigrationsAssembly(typeof(InitialCreate).Assembly);
+        migrations.MigrationsHistoryTable("MigrationHistory");
+        migrations.MigrationLockTimeout(TimeSpan.FromSeconds(30));
+    }));
+```
+
+| Method | Default | Description |
+|--------|---------|-------------|
+| `MigrationsAssembly(assembly)` / `MigrationsAssembly(name)` | Assembly of the context | Assembly that contains the `StorageMigration` classes |
+| `MigrationsHistoryTable(name)` | `EFMigrationsHistory` | Table that records applied migrations. Azure Table names must be 3 to 63 ASCII letters or digits, starting with a letter, so underscores and hyphens are rejected |
+| `MigrationLockTimeout(timeout)` | 30 seconds | How long to wait for another process that is migrating |
+| `DisableMigrationLock()` | Lock enabled | Turns off the lock that prevents concurrent migrations |
+
+Migrations take a distributed lock so two processes can't migrate the same storage at once. The lock is ETag-based and is renewed while migrations run. It expires after 5 minutes without renewal, so a crashed process doesn't block migrations forever. A process that loses its lock stops with an `InvalidOperationException`. Disable it only if you guarantee a single migrator.
 
 ## Persistence
 
