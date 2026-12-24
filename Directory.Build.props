@@ -33,7 +33,7 @@
 		<SymbolPackageFormat>snupkg</SymbolPackageFormat>
 		<IncludeSource>true</IncludeSource>
 		<ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
-		<PackageOutputPath>$(SolutionDir)/Packages</PackageOutputPath>
+		<PackageOutputPath>$(MSBuildThisFileDirectory)Packages</PackageOutputPath>
 	</PropertyGroup>
 	
 	<PropertyGroup>
@@ -41,9 +41,10 @@
 		<BuildVersion>0</BuildVersion>
 		<NextMajorVersion>$([MSBuild]::Add($([System.String]::new('$(MajorMinorVersion)').Split('.')[0]), 1)).0</NextMajorVersion>
 		<NextMajorMinorVersion>$([System.String]::new('$(MajorMinorVersion)').Split('.')[0]).$([MSBuild]::Add($([System.String]::new('$(MajorMinorVersion)').Split('.')[1]), 1))</NextMajorMinorVersion>
-		<VersionSuffix></VersionSuffix>
+		<VersionSuffix>preview.1</VersionSuffix>
 		<DashedVersionSuffix Condition="'$(VersionSuffix)' != ''">-$(VersionSuffix)</DashedVersionSuffix>
-		<MinDashedVersionSuffix Condition="'$(VersionSuffix)' != ''">-preview.1</MinDashedVersionSuffix>
+		<MinDependencyVersion Condition="'$(VersionSuffix)' != ''">$(MajorMinorVersion).$(BuildVersion)$(DashedVersionSuffix)</MinDependencyVersion>
+		<MinDependencyVersion Condition="'$(VersionSuffix)' == ''">$(MajorMinorVersion)</MinDependencyVersion>
 	</PropertyGroup>
 
 	<ItemGroup>
@@ -77,7 +78,7 @@
 				<PackageVersion>@(ProjectReference->'%(PackageVersion)')</PackageVersion>
 			</_ProjectReferencesWithVersions>
 			<_ProjectReferencesWithVersions Condition="'%(Identity)' != '' And '%(PackageVersion)' != ''">
-				<ProjectVersion>$([System.String]::new('%(PackageVersion)').Replace('~',%(ProjectVersion)).Replace('^',$(MajorMinorVersion)$(MinDashedVersionSuffix)).Replace('`',$(NextMajorMinorVersion)).Replace('$',$(NextMajorVersion)))</ProjectVersion>
+				<ProjectVersion>$([System.String]::new('%(PackageVersion)').Replace('~',%(ProjectVersion)).Replace('^',$(MinDependencyVersion)).Replace('`',$(NextMajorMinorVersion)).Replace('$',$(NextMajorVersion)))</ProjectVersion>
 			</_ProjectReferencesWithVersions>
 		</ItemGroup>
 	</Target>
